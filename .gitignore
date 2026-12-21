@@ -84,3 +84,4 @@ lint/tmp/
 HANDOFF.md
 .foreman/handoffs/
 .foreman-handoff.md
+docs/handoffs/
