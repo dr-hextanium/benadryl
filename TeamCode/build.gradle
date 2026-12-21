@@ -1,0 +1,51 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+//
+// build.gradle in TeamCode
+//
+// Most of the definitions for building your module reside in the shared, SDK-owned
+// 'build.common.gradle' and 'build.dependencies.gradle'. Team-specific libraries live here so an
+// SDK upgrade only has to replace those two files.
+
+apply from: '../build.common.gradle'
+apply from: '../build.dependencies.gradle'
+
+repositories {
+    maven { url = 'https://mymaven.bylazar.com/releases' } // Panels
+    maven { url = 'https://repo.dairy.foundation/releases' } // Sloth, pulled in by Panels
+}
+
+android {
+    namespace = 'org.firstinspires.ftc.teamcode'
+
+    packagingOptions {
+        jniLibs.useLegacyPackaging true
+    }
+
+    testOptions {
+        // android.jar stubs return defaults instead of throwing "not mocked". Tests use hand-rolled
+        // fakes; this is only a safety net and does not affect the APK.
+        unitTests.returnDefaultValues = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_1_8 // matches the SDK's Java 8 compileOptions
+    }
+}
+
+dependencies {
+    implementation project(':FtcRobotController')
+
+    implementation 'org.ftclib.ftclib:core:2.1.1'
+    implementation 'com.pedropathing:ftc:2.1.2'
+    implementation 'com.pedropathing:telemetry:1.0.0'
+    implementation 'com.bylazar:fullpanels:1.0.21'
+
+    // JVM unit tests (./gradlew :TeamCode:testDebugUnitTest). JUnit 4 only, hardware faked by hand.
+    testImplementation 'junit:junit:4.13.2'
+}

@@ -1,0 +1,217 @@
+package org.firstinspires.ftc.teamcode.opmode.auto
+
+import com.qualcomm.robotcore.eventloop.opmode.Autonomous
+import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode
+import com.qualcomm.robotcore.hardware.Servo
+import com.qualcomm.robotcore.util.ElapsedTime
+import org.firstinspires.ftc.robotcore.external.Telemetry
+import org.firstinspires.ftc.teamcode.auto.AutoMechanisms
+import org.firstinspires.ftc.teamcode.auto.AutoPaths
+import org.firstinspires.ftc.teamcode.auto.AutoTargets
+import org.firstinspires.ftc.teamcode.auto.AutoTiming
+import org.firstinspires.ftc.teamcode.auto.PathFactory
+import org.firstinspires.ftc.teamcode.auto.PedroPathFollower
+import org.firstinspires.ftc.teamcode.auto.PedroStepRunner
+import org.firstinspires.ftc.teamcode.auto.autoHiveTracker
+import org.firstinspires.ftc.teamcode.auto.builder.AutoContext
+import org.firstinspires.ftc.teamcode.auto.builder.AutoPlanCompiler
+import org.firstinspires.ftc.teamcode.auto.builder.BuilderMenu
+import org.firstinspires.ftc.teamcode.auto.builder.BuilderScreen
+import org.firstinspires.ftc.teamcode.auto.builder.ConfigCodec
+import org.firstinspires.ftc.teamcode.auto.builder.MenuAction
+import org.firstinspires.ftc.teamcode.auto.builder.MenuState
+import org.firstinspires.ftc.teamcode.control.TimeSource
+import org.firstinspires.ftc.teamcode.core.Devices
+import org.firstinspires.ftc.teamcode.core.Globals
+import org.firstinspires.ftc.teamcode.core.HardwareNames
+import org.firstinspires.ftc.teamcode.core.Robot
+import org.firstinspires.ftc.teamcode.core.RobotFiles
+import org.firstinspires.ftc.teamcode.core.Tunables
+import org.firstinspires.ftc.teamcode.feedback.Feedback
+import org.firstinspires.ftc.teamcode.feedback.FeedbackEvent
+import org.firstinspires.ftc.teamcode.feedback.IndicatorLights
+import org.firstinspires.ftc.teamcode.field.CellRole
+import org.firstinspires.ftc.teamcode.field.HiveTracker
+import org.firstinspires.ftc.teamcode.subsystem.Drive
+import org.firstinspires.ftc.teamcode.subsystem.Feeder
+import org.firstinspires.ftc.teamcode.subsystem.Intake
+import org.firstinspires.ftc.teamcode.subsystem.Shooter
+import org.firstinspires.ftc.teamcode.subsystem.Turret
+import java.io.File
+
+/**
+ * Driver-station auto builder. In init, gamepad1 (PS4) edits the plan:
+ * dpad navigates, CROSS select, CIRCLE back, TRIANGLE insert, SQUARE delete, OPTIONS lock
+ * (hold OPTIONS 1.5 s to unlock). The plan is saved on lock and on start, and reloaded next init.
+ */
+@Autonomous(name = "Builder Auto", group = "Match")
+class BuilderAuto : LinearOpMode() {
+    private val buttons = Buttons()
+    private val screen = BuilderScreen()
+    private val log = ArrayDeque<String>()
+
+    override fun runOpMode() {
+        telemetry.setDisplayFormat(Telemetry.DisplayFormat.HTML)
+        telemetry.msTransmissionInterval = TELEMETRY_INTERVAL_MS.toInt()
+        val clock = ElapsedTime()
+
+        // ---- Robot, no motion in INIT (G403) ----
+        Robot.init(hardwareMap)
+        val tunables = Tunables.load()
+        AutoPaths.hashCode() // register auto.* keys so stored values apply
+        AutoTiming.hashCode()
+        val drive = Drive.create(hardwareMap)
+        Robot.follower = drive.follower
+        val shooter = Shooter(hardwareMap)
+        val feeder = Feeder(hardwareMap, shooter)
+        val turret = Turret(hardwareMap)
+        val intake = Intake(hardwareMap)
+        Robot.register(drive, shooter, feeder, turret, intake)
+        Robot.reset()
+        tunables.error?.let { Robot.warn("tuning.json unreadable, defaults in use: $it") }
+        val light = Devices.optional(hardwareMap, Servo::class.java, HardwareNames.Lights.LED)
+        Feedback.attach(gamepad1, light?.let { IndicatorLights.goBilda(it) })
+        val follower = drive.follower?.let { f -> PedroPathFollower(f) { drive.poseValid } }
+        if (follower == null) Robot.warn("no drive: every motion step will abort")
+
+        // ---- Builder menu ----
+        val loaded = ConfigCodec.decode(readSaved())
+        var state = MenuState(alliance = loaded.alliance, config = loaded.config)
+        val notes = (loaded.warnings + Robot.warnings.map { "!! $it" })
+            .map { "<small><font color=\"#909090\">${it.replace("<", "&lt;")}</font></small>" }
+
+        while (opModeInInit()) {
+            val wasLocked = state.locked
+            buttons.update(gamepad1)
+            for (action in buttons.pressed) state = BuilderMenu.handle(state, action)
+            state = BuilderMenu.tick(state, gamepad1.options, clock.seconds())
+            if (state.locked && !wasLocked) save(state)
+            screen.show(telemetry, state, clock.milliseconds().toLong(), notes)
+        }
+        if (isStopRequested) {
+            Robot.stop()
+            return
+        }
+
+        // ---- START ----
+        save(state)
+        val alliance = state.alliance
+        val config = state.config
+        Globals.alliance = alliance
+        Globals.isAuto = true
+        val matchClock = ElapsedTime()
+        val time = TimeSource { matchClock.seconds() }
+        val start = AutoTargets.start(alliance, config.startPosition)
+        drive.relocalize(PathFactory.pose(start))
+        drive.start()
+        shooter.start()
+        feeder.start()
+        turret.start()
+        intake.start()
+
+        tracker = autoHiveTracker(alliance)
+        val mechanisms = AutoMechanisms(follower, drive, shooter, feeder, turret, intake)
+        val runner = PedroStepRunner(mechanisms, tracker!!, time, ::logLine)
+        val ctx = AutoContext(alliance, config.startPosition) { matchClock.seconds() }
+        val plan = AutoPlanCompiler.compile(config, runner, ctx)
+        Robot.scheduler.schedule(plan)
+        logLine("start ${alliance.name} ${config.startPosition.label}")
+
+        var lastTelemetryMs = -TELEMETRY_INTERVAL_MS
+        var ended = false
+        try {
+            while (opModeIsActive()) {
+                Robot.clearBulkCache()
+                Robot.read()
+                tracker?.update(matchClock.seconds())
+                Robot.update() // runs the scheduler once
+                Robot.write()
+                if (!ended && !Robot.scheduler.isScheduled(plan)) {
+                    ended = true
+                    endOfAuto()
+                    logLine("%.1f s  plan done".format(matchClock.seconds()))
+                }
+                Feedback.write()
+
+                val now = matchClock.milliseconds()
+                if (now - lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
+                    lastTelemetryMs = now
+                    telemetry.addLine("<b>${alliance.name}</b> ${config.preset.label}  t=%.1f s".format(now / 1000.0))
+                    tracker?.let { telemetry.addLine("HIVE: ${it.upRole} up, ${it.shotsInCell} in CELL, ${it.flips} tips") }
+                    for (line in log) telemetry.addLine(line)
+                    Robot.telemetry(telemetry)
+                    telemetry.update()
+                }
+            }
+        } finally {
+            if (!ended) Feedback.signal(FeedbackEvent.AUTO_END)
+            saveHive()
+            Globals.isAuto = false
+            Robot.stop() // cancels commands, saves the PoseGuard pose to Globals and file
+        }
+    }
+
+    private var tracker: HiveTracker? = null
+
+    /** AUTO_END cue (once per match) plus the HIVE state for teleop. */
+    private fun endOfAuto() {
+        Feedback.signal(FeedbackEvent.AUTO_END)
+        saveHive()
+    }
+
+    /** HIVE state for teleop, next to the pose Robot.stop saves. Every exit path calls this. */
+    private fun saveHive() {
+        tracker?.let { Globals.saveHiveState(it.upRole == CellRole.START_UP, it.flips) }
+    }
+
+    private fun logLine(text: String) {
+        log.addLast(text)
+        while (log.size > LOG_LINES) log.removeFirst()
+    }
+
+    private fun readSaved(): String? = try {
+        CONFIG_FILE.takeIf { it.isFile }?.readText()
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun save(state: MenuState) {
+        try {
+            CONFIG_FILE.parentFile?.mkdirs()
+            CONFIG_FILE.writeText(ConfigCodec.encode(state.alliance, state.config))
+        } catch (e: Exception) {
+            logLine("Save failed: ${e.message}")
+        }
+    }
+
+    /** Press-edge detection for the builder buttons. Lives here until the input package exists. */
+    private class Buttons {
+        private val last = BooleanArray(MenuAction.values().size)
+        val pressed = ArrayList<MenuAction>(4)
+
+        fun update(pad: com.qualcomm.robotcore.hardware.Gamepad) {
+            pressed.clear()
+            edge(MenuAction.UP, pad.dpad_up)
+            edge(MenuAction.DOWN, pad.dpad_down)
+            edge(MenuAction.LEFT, pad.dpad_left)
+            edge(MenuAction.RIGHT, pad.dpad_right)
+            edge(MenuAction.SELECT, pad.cross)
+            edge(MenuAction.BACK, pad.circle)
+            edge(MenuAction.INSERT, pad.triangle)
+            edge(MenuAction.DELETE, pad.square)
+            edge(MenuAction.LOCK, pad.options)
+        }
+
+        private fun edge(action: MenuAction, down: Boolean) {
+            if (down && !last[action.ordinal]) pressed += action
+            last[action.ordinal] = down
+        }
+    }
+
+    private companion object {
+        val CONFIG_FILE = File(RobotFiles.ROOT, "auto_config.json")
+        /** Match telemetry at 250 ms (docs/ARCHITECTURE.md loop-time rules). */
+        const val TELEMETRY_INTERVAL_MS = 250.0
+        const val LOG_LINES = 8
+    }
+}

@@ -1,0 +1,172 @@
+package org.firstinspires.ftc.teamcode.core
+
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class TunablesTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private lateinit var file: File
+
+    object Config {
+        @JvmField var kV = 0.5
+        @JvmField var ticks = 28
+        @JvmField var reversed = false
+    }
+
+    @Before
+    fun setUp() {
+        Tunables.clear()
+        file = File(tmp.root, "sub/dir/tuning.json")
+        Tunables.file = file
+        Config.kV = 0.5
+        Config.ticks = 28
+        Config.reversed = false
+    }
+
+    @After
+    fun tearDown() {
+        Tunables.clear()
+        Tunables.file = File(Tunables.DEFAULT_PATH)
+    }
+
+    private fun registerAll() {
+        Tunables.register("launcher.kV", Config::kV)
+        Tunables.register("launcher.ticks", Config::ticks)
+        Tunables.register("launcher.reversed", Config::reversed)
+    }
+
+    @Test
+    fun missingFileKeepsDefaultsWithoutError() {
+        registerAll()
+        val report = Tunables.load()
+        assertNull(report.error)
+        assertEquals(0, report.applied)
+        assertEquals(0.5, Config.kV, 0.0)
+    }
+
+    @Test
+    fun loadAppliesTypedValues() {
+        file.parentFile!!.mkdirs()
+        file.writeText("""{"launcher.kV": 0.0012, "launcher.ticks": 537, "launcher.reversed": true, "other.x": 3}""")
+        registerAll()
+        val report = Tunables.load()
+        assertNull(report.error)
+        assertEquals(3, report.applied)
+        assertEquals(4, report.stored)
+        assertEquals(0.0012, Config.kV, 0.0)
+        assertEquals(537, Config.ticks)
+        assertTrue(Config.reversed)
+    }
+
+    @Test
+    fun keyRegisteredAfterLoadStillGetsItsValue() {
+        file.parentFile!!.mkdirs()
+        file.writeText("""{"launcher.kV": 0.25}""")
+        Tunables.load()
+        assertEquals(0.5, Config.kV, 0.0)
+        Tunables.register("launcher.kV", Config::kV)
+        assertEquals(0.25, Config.kV, 0.0)
+    }
+
+    @Test
+    fun wrongTypeIsRejectedAndDefaultKept() {
+        file.parentFile!!.mkdirs()
+        file.writeText("""{"launcher.kV": true, "launcher.ticks": 2.5}""")
+        registerAll()
+        val report = Tunables.load()
+        assertEquals(listOf("launcher.kV", "launcher.ticks"), report.rejected.sorted())
+        assertEquals(0.5, Config.kV, 0.0)
+        assertEquals(28, Config.ticks)
+    }
+
+    @Test
+    fun corruptFileReportsErrorKeepsDefaultsAndRefusesToSave() {
+        file.parentFile!!.mkdirs()
+        file.writeText("{ not json")
+        registerAll()
+        val report = Tunables.load()
+        assertNotNull(report.error)
+        assertEquals(0.5, Config.kV, 0.0)
+        assertFalse(Tunables.save("launcher.kV", 0.9))
+        assertEquals("{ not json", file.readText())
+    }
+
+    @Test
+    fun saveMergesPreservesOtherKeysAndAppliesLive() {
+        file.parentFile!!.mkdirs()
+        file.writeText("""{"other.x": 3, "launcher.kV": 0.1}""")
+        registerAll()
+        Tunables.load()
+        assertTrue(Tunables.save("launcher.kV", 0.75))
+        assertTrue(Tunables.save("launcher.reversed", true))
+        assertTrue(Tunables.save("launcher.ticks", 384))
+        assertEquals(0.75, Config.kV, 0.0)
+        assertTrue(Config.reversed)
+
+        Tunables.clear()
+        val parsed = FlatJson.parse(file.readText())
+        assertEquals(3.0, parsed["other.x"])
+        assertEquals(0.75, parsed["launcher.kV"])
+        assertEquals(true, parsed["launcher.reversed"])
+        assertEquals(384.0, parsed["launcher.ticks"])
+        assertFalse(File(file.path + ".tmp").exists())
+    }
+
+    @Test
+    fun saveCreatesParentDirectories() {
+        assertTrue(Tunables.save("drive.kP", 0.05))
+        assertTrue(file.exists())
+        assertEquals(0.05, Tunables.stored("drive.kP"))
+    }
+
+    @Test
+    fun saveRejectsNonFinite() {
+        assertFalse(Tunables.save("drive.kP", Double.NaN))
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun saveAllWritesEveryRegisteredValue() {
+        registerAll()
+        Config.kV = 0.3
+        assertTrue(Tunables.saveAll())
+        val parsed = FlatJson.parse(file.readText())
+        assertEquals(0.3, parsed["launcher.kV"])
+        assertEquals(28.0, parsed["launcher.ticks"])
+        assertEquals(false, parsed["launcher.reversed"])
+    }
+
+    @Test
+    fun malformedKeysAreRejected() {
+        assertThrows(IllegalArgumentException::class.java) { Tunables.register("kV", Config::kV) }
+        assertThrows(IllegalArgumentException::class.java) { Tunables.save("launcher.", 1.0) }
+        assertThrows(IllegalArgumentException::class.java) { Tunables.save("a b.c", 1.0) }
+    }
+
+    @Test
+    fun flatJsonRoundTrips() {
+        val values = linkedMapOf<String, Any>("a.b" to 1.5, "a.c" to -2.0, "z.flag" to false, "m.e" to 1.0e-7)
+        assertEquals(values, FlatJson.parse(FlatJson.write(values)))
+        assertEquals(emptyMap<String, Any>(), FlatJson.parse(" { } "))
+        assertEquals(mapOf("a.b" to 1.0), FlatJson.parse("""{"a.b": 1, "a.n": null}"""))
+    }
+
+    @Test
+    fun flatJsonRejectsNestingAndTrailingGarbage() {
+        assertThrows(IllegalArgumentException::class.java) { FlatJson.parse("""{"a.b": {"c": 1}}""") }
+        assertThrows(IllegalArgumentException::class.java) { FlatJson.parse("""{"a.b": 1} x""") }
+        assertThrows(IllegalArgumentException::class.java) { FlatJson.parse("""{"a.b": 1""") }
+    }
+}

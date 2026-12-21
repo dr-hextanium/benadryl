@@ -1,0 +1,465 @@
+package org.firstinspires.ftc.teamcode.subsystem
+
+import com.bylazar.configurables.annotations.Configurable
+import com.qualcomm.robotcore.hardware.DcMotor
+import com.qualcomm.robotcore.hardware.DcMotorEx
+import com.qualcomm.robotcore.hardware.DcMotorSimple
+import com.qualcomm.robotcore.hardware.HardwareMap
+import org.firstinspires.ftc.robotcore.external.Telemetry
+import org.firstinspires.ftc.teamcode.control.CurrentLimiter
+import org.firstinspires.ftc.teamcode.control.ShotTable
+import org.firstinspires.ftc.teamcode.control.TimeSource
+import org.firstinspires.ftc.teamcode.core.Devices
+import org.firstinspires.ftc.teamcode.core.HardwareNames
+import org.firstinspires.ftc.teamcode.core.ISubsystem
+import org.firstinspires.ftc.teamcode.core.Tunables
+import org.firstinspires.ftc.teamcode.core.io.CachedMotor
+import kotlin.math.max
+
+/**
+ * Every shooter tunable. Speeds are FLYWHEEL rpm (motor rpm x 2/3, 4000 max).
+ * Tunables keys are `shooter.<field>`.
+ */
+@Configurable
+object ShooterConfig {
+    // Feedforward-first velocity law (power per flywheel rpm). kV ~ 1 / MAX_FLYWHEEL_RPM to start.
+    @JvmField var kS = 0.03
+    @JvmField var kV = 1.0 / 4000.0
+    @JvmField var kA = 0.0
+    @JvmField var kP = 0.0008
+
+    /** Setpoint ramp, rpm per second. 0 = step (kA then does nothing). */
+    @JvmField var rampRpmPerSec = 0.0
+
+    // Presets and idle
+    @JvmField var nearRpm = 2600.0
+    @JvmField var farRpm = 3400.0
+    /** Idle speed while "idle" is on and no shot is requested. 0 = coast. */
+    @JvmField var idleRpm = 1200.0
+    @JvmField var idleEnabled = false
+
+    // Readiness and shot detection
+    @JvmField var readyToleranceRpm = 80.0
+    /** Once ready, stay ready within this band. Must stay below [shotDipRpm]. */
+    @JvmField var readyExitToleranceRpm = 150.0
+    @JvmField var readyHoldMs = 120.0
+    @JvmField var minReadyRpm = 500.0
+    @JvmField var shotDipRpm = 200.0
+    @JvmField var shotMinIntervalMs = 150.0
+
+    // Distance -> rpm table (placeholder points, inches -> rpm). Unused slots: distance <= 0.
+    @JvmField var lutD0 = 24.0
+    @JvmField var lutRpm0 = 2400.0
+    @JvmField var lutD1 = 48.0
+    @JvmField var lutRpm1 = 2800.0
+    @JvmField var lutD2 = 72.0
+    @JvmField var lutRpm2 = 3200.0
+    @JvmField var lutD3 = 96.0
+    @JvmField var lutRpm3 = 3500.0
+    @JvmField var lutD4 = 0.0
+    @JvmField var lutRpm4 = 0.0
+    @JvmField var lutD5 = 0.0
+    @JvmField var lutRpm5 = 0.0
+
+    // Optional current-limited spin-up (control.CurrentLimiter). 0 = off.
+    @JvmField var spinUpCurrentLimitAmps = 0.0
+    @JvmField var spinUpRecoveryPerSec = 6.0
+
+    // Current sampling: getCurrent() costs a Lynx round trip; throttled and staggered.
+    @JvmField var currentPeriodMs = 100.0
+    @JvmField var currentPhaseLeftMs = 0.0
+    @JvmField var currentPhaseRightMs = 50.0
+
+    // Failsafe cutoffs (<= 0 disables each)
+    @JvmField var overspeedRpm = 4400.0
+    @JvmField var overcurrentAmps = 0.0
+    @JvmField var overcurrentMs = 500.0
+    @JvmField var stallMinPower = 0.3
+    @JvmField var stallRpm = 150.0
+    @JvmField var stallMs = 1000.0
+    /** A sample more than this far from the last one is rejected as a glitch. */
+    @JvmField var maxVelocityJumpRpm = 1500.0
+    /** Consecutive bad velocity samples before falling back to open loop. */
+    @JvmField var sensorDeadLoops = 10
+    /** Spin-up longer than this sets [Shooter.spinUpTimedOut] (gamepad2 may then feed manually). */
+    @JvmField var spinUpTimeoutMs = 2500.0
+    /** Open-loop fallback counts as "ready" after spinning this long. */
+    @JvmField var openLoopSpinUpMs = 1500.0
+
+    // Hardware directions and encoder source
+    @JvmField var leftReversed = true
+    @JvmField var rightReversed = false
+    /** Which motor port carries the flywheel encoder. Both = average. */
+    @JvmField var encoderOnLeft = true
+    @JvmField var encoderOnRight = false
+    /** Flip the measured speed sign so forward flywheel rotation reads positive. */
+    @JvmField var encoderReversed = false
+
+    init {
+        Tunables.register("shooter.kS", ::kS)
+        Tunables.register("shooter.kV", ::kV)
+        Tunables.register("shooter.kA", ::kA)
+        Tunables.register("shooter.kP", ::kP)
+        Tunables.register("shooter.rampRpmPerSec", ::rampRpmPerSec)
+        Tunables.register("shooter.nearRpm", ::nearRpm)
+        Tunables.register("shooter.farRpm", ::farRpm)
+        Tunables.register("shooter.idleRpm", ::idleRpm)
+        Tunables.register("shooter.idleEnabled", ::idleEnabled)
+        Tunables.register("shooter.readyToleranceRpm", ::readyToleranceRpm)
+        Tunables.register("shooter.readyExitToleranceRpm", ::readyExitToleranceRpm)
+        Tunables.register("shooter.readyHoldMs", ::readyHoldMs)
+        Tunables.register("shooter.minReadyRpm", ::minReadyRpm)
+        Tunables.register("shooter.shotDipRpm", ::shotDipRpm)
+        Tunables.register("shooter.shotMinIntervalMs", ::shotMinIntervalMs)
+        Tunables.register("shooter.lutD0", ::lutD0)
+        Tunables.register("shooter.lutRpm0", ::lutRpm0)
+        Tunables.register("shooter.lutD1", ::lutD1)
+        Tunables.register("shooter.lutRpm1", ::lutRpm1)
+        Tunables.register("shooter.lutD2", ::lutD2)
+        Tunables.register("shooter.lutRpm2", ::lutRpm2)
+        Tunables.register("shooter.lutD3", ::lutD3)
+        Tunables.register("shooter.lutRpm3", ::lutRpm3)
+        Tunables.register("shooter.lutD4", ::lutD4)
+        Tunables.register("shooter.lutRpm4", ::lutRpm4)
+        Tunables.register("shooter.lutD5", ::lutD5)
+        Tunables.register("shooter.lutRpm5", ::lutRpm5)
+        Tunables.register("shooter.spinUpCurrentLimitAmps", ::spinUpCurrentLimitAmps)
+        Tunables.register("shooter.spinUpRecoveryPerSec", ::spinUpRecoveryPerSec)
+        Tunables.register("shooter.currentPeriodMs", ::currentPeriodMs)
+        Tunables.register("shooter.currentPhaseLeftMs", ::currentPhaseLeftMs)
+        Tunables.register("shooter.currentPhaseRightMs", ::currentPhaseRightMs)
+        Tunables.register("shooter.overspeedRpm", ::overspeedRpm)
+        Tunables.register("shooter.overcurrentAmps", ::overcurrentAmps)
+        Tunables.register("shooter.overcurrentMs", ::overcurrentMs)
+        Tunables.register("shooter.stallMinPower", ::stallMinPower)
+        Tunables.register("shooter.stallRpm", ::stallRpm)
+        Tunables.register("shooter.stallMs", ::stallMs)
+        Tunables.register("shooter.maxVelocityJumpRpm", ::maxVelocityJumpRpm)
+        Tunables.register("shooter.sensorDeadLoops", ::sensorDeadLoops)
+        Tunables.register("shooter.spinUpTimeoutMs", ::spinUpTimeoutMs)
+        Tunables.register("shooter.openLoopSpinUpMs", ::openLoopSpinUpMs)
+        Tunables.register("shooter.leftReversed", ::leftReversed)
+        Tunables.register("shooter.rightReversed", ::rightReversed)
+        Tunables.register("shooter.encoderOnLeft", ::encoderOnLeft)
+        Tunables.register("shooter.encoderOnRight", ::encoderOnRight)
+        Tunables.register("shooter.encoderReversed", ::encoderReversed)
+    }
+
+    /** Placeholder-aware table from the lut slots. Allocates: call at init or on a tuner apply. */
+    fun buildShotTable(): ShotTable {
+        val table = ShotTable()
+        val ds = doubleArrayOf(lutD0, lutD1, lutD2, lutD3, lutD4, lutD5)
+        val rs = doubleArrayOf(lutRpm0, lutRpm1, lutRpm2, lutRpm3, lutRpm4, lutRpm5)
+        for (i in ds.indices) {
+            if (ds[i] > 0.0 && rs[i] > 0.0 && ds[i].isFinite() && rs[i].isFinite()) table.capture(ds[i], rs[i], 0.0)
+        }
+        return table
+    }
+}
+
+/** Fixed fallback shots when distance is unknown or the table is empty. */
+enum class ShotPreset { NEAR, FAR }
+
+/**
+ * Twin-motor flywheel (fixed hood). The small feed roller rides the flywheel shaft, so feeding is
+ * only the [Feeder] gate.
+ *
+ * Control: [FlywheelLaw] on a ramped setpoint, optionally capped by [CurrentLimiter] during
+ * spin-up. Readiness ([isReady]) and shot counting ([shotCount]) compare against the final target.
+ *
+ * Failsafes:
+ * - Either motor missing: runs on the other one; both missing: [Health.ABSENT], does nothing.
+ * - Velocity NaN or glitching for [ShooterConfig.sensorDeadLoops] loops: open loop (`kS + kV*t`),
+ *   readiness becomes time based, [Health.DEGRADED], FALLBACK_ENGAGED once.
+ * - Overspeed, overcurrent, stall or reversed rotation ([ShooterGuard]): power 0,
+ *   [Health.FAULT], until the whole target (shot and idle) drops to zero or [clearFault].
+ * - Speed is signed: a wheel spinning backwards never reads as ready.
+ * - [forceManual]: gamepad2 open-loop mode (same as the sensor fallback). [disabled]: power 0.
+ * - No motor power before [start].
+ */
+class Shooter(
+    hardwareMap: HardwareMap,
+    private val clock: TimeSource = TimeSource.SYSTEM,
+) : ISubsystem, Guarded {
+    private val left: CachedMotor? =
+        Devices.optional(hardwareMap, DcMotorEx::class.java, HardwareNames.Shooter.LEFT_MOTOR)?.let { CachedMotor(it) }
+    private val right: CachedMotor? =
+        Devices.optional(hardwareMap, DcMotorEx::class.java, HardwareNames.Shooter.RIGHT_MOTOR)?.let { CachedMotor(it) }
+
+    val isPresent: Boolean get() = left != null || right != null
+
+    private val readiness = ShooterReadiness()
+    private val shots = ShotDetector()
+    private val guard = ShooterGuard()
+    private val sanity = VelocitySanity()
+    private val setpoint = SlewLimiter()
+    private val limiter = CurrentLimiter()
+    private val leftCurrentThrottle = Throttle(0.1)
+    private val rightCurrentThrottle = Throttle(0.1)
+    private val fallbackSignal = FallbackSignal()
+    private var shotTable: ShotTable = ShooterConfig.buildShotTable()
+
+    // Requests
+    /** Shot target, flywheel rpm; 0 = no shot requested (idle or coast). */
+    var shotTargetRpm: Double = 0.0
+        private set
+    var idleEnabled: Boolean = ShooterConfig.idleEnabled
+
+    // Latched sensors
+    var measuredRpm: Double = 0.0
+        private set
+    private var leftAmps = Double.NaN
+    private var rightAmps = Double.NaN
+    private var ampsSample = Double.NaN
+
+    // Outputs
+    var power: Double = 0.0
+        private set
+
+    // State
+    private var started = false
+    private var lastSec = Double.NaN
+    private var spinStartSec = Double.NaN
+    var openLoop: Boolean = false
+        private set
+    override var disabled: Boolean = false
+    override var forceManual: Boolean = false
+
+    /** Final target this loop (shot, idle or 0). */
+    var targetRpm: Double = 0.0
+        private set
+
+    val isReady: Boolean get() = readiness.isReady
+    val shotCount: Int get() = shots.shotCount
+    val fault: ShooterFault get() = guard.fault
+
+    /** A shot is requested and the wheel has not reached speed within the timeout. */
+    var spinUpTimedOut: Boolean = false
+        private set
+
+    /** True when the wheel may be fed: ready, or the open-loop fallback has spun long enough. */
+    val canFeed: Boolean get() = shotTargetRpm > 0.0 && isReady && guard.fault == ShooterFault.NONE && !disabled
+
+    /** Spinning for a shot with no fault, at speed or not. The gamepad2 manual-feed precondition. */
+    val isSpinningForShot: Boolean
+        get() = shotTargetRpm > 0.0 && power > 0.0 && guard.fault == ShooterFault.NONE && !disabled
+
+    override val health: Health
+        get() = when {
+            !isPresent -> Health.ABSENT
+            disabled -> Health.DISABLED
+            guard.fault != ShooterFault.NONE -> Health.FAULT
+            openLoop || left == null || right == null -> Health.DEGRADED
+            else -> Health.OK
+        }
+
+    // ---- Requests ----------------------------------------------------------------------------
+
+    fun spinTo(rpm: Double) {
+        shotTargetRpm = if (rpm.isFinite()) rpm.coerceIn(0.0, FlywheelMath.MAX_FLYWHEEL_RPM) else 0.0
+    }
+
+    fun spinTo(preset: ShotPreset) = spinTo(rpmFor(preset))
+
+    /** Table speed for [distanceIn]; falls back to [fallback] when the distance or table is unusable. */
+    fun spinForDistance(distanceIn: Double, fallback: ShotPreset = ShotPreset.NEAR) =
+        spinTo(rpmForDistance(distanceIn, fallback))
+
+    /** Table speed for [distanceIn], or [fallback]'s speed when the distance or table is unusable. */
+    fun rpmForDistance(distanceIn: Double, fallback: ShotPreset = ShotPreset.NEAR): Double {
+        val rpm = if (distanceIn.isFinite() && distanceIn > 0.0) shotTable.velocityAt(distanceIn) else Double.NaN
+        return if (rpm.isFinite() && rpm > 0.0) rpm else rpmFor(fallback)
+    }
+
+    fun stopShot() {
+        shotTargetRpm = 0.0
+    }
+
+    fun rpmFor(preset: ShotPreset): Double = when (preset) {
+        ShotPreset.NEAR -> ShooterConfig.nearRpm
+        ShotPreset.FAR -> ShooterConfig.farRpm
+    }
+
+    /** Rebuild the distance table from [ShooterConfig] (after a tuner changes it). Allocates. */
+    fun reloadShotTable() {
+        shotTable = ShooterConfig.buildShotTable()
+    }
+
+    fun resetShotCount() = shots.resetCount()
+
+    /** Drop a latched fault without dropping the spin request (gamepad2 "retry"). */
+    fun clearFault() = guard.clear()
+
+    override fun start() {
+        started = true
+    }
+
+    // ---- Loop phases -------------------------------------------------------------------------
+
+    override fun reset() {
+        shotTargetRpm = 0.0
+        targetRpm = 0.0
+        power = 0.0
+        measuredRpm = 0.0
+        leftAmps = Double.NaN
+        rightAmps = Double.NaN
+        ampsSample = Double.NaN
+        started = false
+        openLoop = false
+        spinUpTimedOut = false
+        lastSec = Double.NaN
+        spinStartSec = Double.NaN
+        idleEnabled = ShooterConfig.idleEnabled
+        readiness.reset()
+        shots.reset()
+        guard.clear()
+        sanity.reset()
+        setpoint.reset(0.0)
+        limiter.reset()
+        leftCurrentThrottle.reset()
+        rightCurrentThrottle.reset()
+        fallbackSignal.reset()
+        shotTable = ShooterConfig.buildShotTable()
+        for (m in arrayOf(left, right)) {
+            if (m == null) continue
+            m.invalidate()
+            m.mode = DcMotor.RunMode.RUN_WITHOUT_ENCODER
+            m.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT // coast: braking a flywheel wastes energy
+            m.power = 0.0
+        }
+        left?.direction = if (ShooterConfig.leftReversed) DcMotorSimple.Direction.REVERSE else DcMotorSimple.Direction.FORWARD
+        right?.direction = if (ShooterConfig.rightReversed) DcMotorSimple.Direction.REVERSE else DcMotorSimple.Direction.FORWARD
+    }
+
+    override fun read() {
+        if (!isPresent) return
+        left?.read()
+        right?.read()
+        val useLeft = left != null && (ShooterConfig.encoderOnLeft || right == null)
+        val useRight = right != null && (ShooterConfig.encoderOnRight || left == null)
+        var sum = 0.0
+        var n = 0
+        if (useLeft) { sum += left.velocity; n++ }
+        if (useRight) { sum += right.velocity; n++ }
+        val sign = if (ShooterConfig.encoderReversed) -1.0 else 1.0
+        val raw = if (n > 0) sign * FlywheelMath.rpmFromTicksPerSec(sum / n) else Double.NaN
+        measuredRpm = sanity.accept(raw, ShooterConfig.maxVelocityJumpRpm)
+
+        // Current only when a feature needs it, throttled and staggered (not in the bulk packet).
+        ampsSample = Double.NaN
+        if (ShooterConfig.spinUpCurrentLimitAmps > 0.0 || ShooterConfig.overcurrentAmps > 0.0) {
+            val now = clock.seconds()
+            leftCurrentThrottle.periodSec = ShooterConfig.currentPeriodMs / 1000.0
+            leftCurrentThrottle.phaseSec = ShooterConfig.currentPhaseLeftMs / 1000.0
+            rightCurrentThrottle.periodSec = ShooterConfig.currentPeriodMs / 1000.0
+            rightCurrentThrottle.phaseSec = ShooterConfig.currentPhaseRightMs / 1000.0
+            if (left != null && leftCurrentThrottle.ready(now)) {
+                leftAmps = left.readCurrentAmps()
+                ampsSample = leftAmps
+            }
+            if (right != null && rightCurrentThrottle.ready(now)) {
+                rightAmps = right.readCurrentAmps()
+                ampsSample = if (ampsSample.isFinite()) max(ampsSample, rightAmps) else rightAmps
+            }
+        }
+    }
+
+    override fun update() {
+        val now = clock.seconds()
+        val dt = if (lastSec.isNaN()) 0.0 else (now - lastSec).coerceIn(0.0, MAX_DT_SEC)
+        lastSec = now
+
+        targetRpm = when {
+            shotTargetRpm > 0.0 -> shotTargetRpm
+            idleEnabled && ShooterConfig.idleRpm > 0.0 -> ShooterConfig.idleRpm
+            else -> 0.0
+        }
+        if (disabled || !started || !isPresent) {
+            power = 0.0
+            setpoint.reset(0.0)
+            readiness.reset()
+            spinStartSec = Double.NaN
+            spinUpTimedOut = false
+            fallbackSignal.update(false)
+            return
+        }
+
+        val sensorDead = sanity.badStreak >= ShooterConfig.sensorDeadLoops
+        openLoop = forceManual || sensorDead
+        fallbackSignal.update(openLoop)
+
+        if (shotTargetRpm > 0.0) {
+            if (spinStartSec.isNaN()) spinStartSec = now
+        } else {
+            spinStartSec = Double.NaN
+        }
+        val spinningSec = if (spinStartSec.isNaN()) 0.0 else now - spinStartSec
+
+        setpoint.rate = ShooterConfig.rampRpmPerSec
+        val sp = setpoint.step(targetRpm, dt)
+
+        if (openLoop) {
+            power = FlywheelLaw.power(sp, 0.0, Double.NaN, ShooterConfig.kS, ShooterConfig.kV, 0.0, 0.0)
+            // Time-based readiness: no trustworthy speed to compare against.
+            readiness.reset()
+            if (shotTargetRpm > 0.0 && spinningSec * 1000.0 >= ShooterConfig.openLoopSpinUpMs) {
+                readiness.update(now, 1.0, 1.0, 1.0, 0.0, 0.0)
+            }
+        } else {
+            power = FlywheelLaw.power(
+                sp, setpoint.lastRate, measuredRpm,
+                ShooterConfig.kS, ShooterConfig.kV, ShooterConfig.kA, ShooterConfig.kP,
+            )
+            limiter.limitAmps = ShooterConfig.spinUpCurrentLimitAmps
+            limiter.recoveryPerSecond = ShooterConfig.spinUpRecoveryPerSec
+            val cap = if (ampsSample.isFinite()) limiter.update(ampsSample, dt) else limiter.powerCap
+            power = minOf(power, if (limiter.limitAmps > 0.0) cap else 1.0)
+            readiness.update(
+                now, shotTargetRpm, measuredRpm,
+                ShooterConfig.readyToleranceRpm, ShooterConfig.readyHoldMs / 1000.0, ShooterConfig.minReadyRpm,
+                ShooterConfig.readyExitToleranceRpm,
+            )
+        }
+
+        spinUpTimedOut = shotTargetRpm > 0.0 && !readiness.isReady &&
+            spinningSec * 1000.0 >= ShooterConfig.spinUpTimeoutMs
+
+        guard.update(
+            now, targetRpm > 0.0, power, if (openLoop) Double.NaN else measuredRpm, ampsSample,
+            ShooterConfig.overspeedRpm, ShooterConfig.overcurrentAmps, ShooterConfig.overcurrentMs / 1000.0,
+            ShooterConfig.stallMinPower, ShooterConfig.stallRpm,
+            // Stall needs a speed reading; in open loop only overspeed/overcurrent can trip.
+            if (openLoop) 0.0 else ShooterConfig.stallMs / 1000.0,
+        )
+        if (guard.fault != ShooterFault.NONE) {
+            power = 0.0
+            readiness.reset()
+        }
+
+        if (!openLoop) {
+            shots.update(
+                now, shotTargetRpm, measuredRpm, readiness.isReady,
+                ShooterConfig.shotDipRpm, ShooterConfig.shotMinIntervalMs / 1000.0,
+            )
+        }
+    }
+
+    override fun write() {
+        left?.power = power
+        right?.power = power
+    }
+
+    override fun telemetry(telemetry: Telemetry) {
+        telemetry.addData(
+            "Shooter",
+            "%s tgt %.0f meas %.0f pwr %.2f %s shots %d %s",
+            health, targetRpm, measuredRpm, power,
+            if (isReady) "READY" else "-", shotCount,
+            if (guard.fault != ShooterFault.NONE) guard.fault.name else "",
+        )
+    }
+
+    private companion object {
+        const val MAX_DT_SEC = 0.1
+    }
+}

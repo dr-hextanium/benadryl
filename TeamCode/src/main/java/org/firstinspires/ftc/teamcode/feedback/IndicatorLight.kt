@@ -1,0 +1,87 @@
+package org.firstinspires.ftc.teamcode.feedback
+
+import com.qualcomm.robotcore.hardware.Servo
+
+/** A robot-mounted status light driven by [IndicatorPalette] indices. */
+fun interface IndicatorLight {
+    fun show(color: Int)
+}
+
+/** The small set of colors every supported light can show. */
+object IndicatorPalette {
+    const val OFF = 0
+    const val RED = 1
+    const val AMBER = 2
+    const val GREEN = 3
+    const val BLUE = 4
+    const val WHITE = 5
+
+    private val reference = intArrayOf(0x000000, 0xFF0000, 0xFFA000, 0x00FF00, 0x0000FF, 0xFFFFFF)
+
+    /** Palette index closest to [rgb] (0xRRGGBB) in RGB space. */
+    fun nearest(rgb: Int): Int {
+        var best = OFF
+        var bestDistance = Int.MAX_VALUE
+        for (i in reference.indices) {
+            val d = distanceSquared(rgb, reference[i])
+            if (d < bestDistance) {
+                bestDistance = d
+                best = i
+            }
+        }
+        return best
+    }
+
+    private fun distanceSquared(a: Int, b: Int): Int {
+        val dr = (a shr 16 and 0xFF) - (b shr 16 and 0xFF)
+        val dg = (a shr 8 and 0xFF) - (b shr 8 and 0xFF)
+        val db = (a and 0xFF) - (b and 0xFF)
+        return dr * dr + dg * dg + db * db
+    }
+}
+
+/**
+ * A light that takes its color as a servo position (REV Blinkin, goBILDA RGB indicator).
+ * [position] maps a palette index to a servo position. Writes only when the index changes.
+ */
+class ServoIndicatorLight(
+    private val servo: Servo,
+    private val position: (Int) -> Double,
+) : IndicatorLight {
+    private var shown = -1
+
+    override fun show(color: Int) {
+        if (color == shown) return
+        shown = color
+        servo.position = position(color)
+    }
+}
+
+/** Factories for the supported lights. Positions come from [FeedbackConfig]. */
+object IndicatorLights {
+    fun blinkin(servo: Servo): IndicatorLight = ServoIndicatorLight(servo) { color ->
+        with(FeedbackConfig) {
+            when (color) {
+                IndicatorPalette.RED -> blinkinRed
+                IndicatorPalette.AMBER -> blinkinAmber
+                IndicatorPalette.GREEN -> blinkinGreen
+                IndicatorPalette.BLUE -> blinkinBlue
+                IndicatorPalette.WHITE -> blinkinWhite
+                else -> blinkinOff
+            }
+        }
+    }
+
+    fun goBilda(servo: Servo): IndicatorLight = ServoIndicatorLight(servo) { color ->
+        with(FeedbackConfig) {
+            when (color) {
+                IndicatorPalette.RED -> gobildaRed
+                IndicatorPalette.AMBER -> gobildaAmber
+                IndicatorPalette.GREEN -> gobildaGreen
+                IndicatorPalette.BLUE -> gobildaBlue
+                IndicatorPalette.WHITE -> gobildaWhite
+                else -> gobildaOff
+            }
+        }
+    }
+}
