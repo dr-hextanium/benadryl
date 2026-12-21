@@ -67,3 +67,28 @@ internal object Angles {
 
     fun near(a: Double, b: Double, tol: Double): Boolean = abs(a - b) <= tol
 }
+
+/**
+ * FTC standard field frame (origin at the field center, inches) to and from the Pedro frame
+ * (origin at a corner). Replaces Pedro 2.1.2's FTCCoordinates, which 3.x dropped.
+ *
+ * FTC to Pedro is 2.1.2's convertToPedro, unchanged: rotate -90 deg, then shift by (72, 72), so
+ * (x, y, h) -> (y + 72, 72 - x, h - pi/2). [pedroToFtcHeading] is its exact inverse. 2.1.2's
+ * convertFromPedro also rotated by -90 deg, so it was NOT the inverse: an FTC -> Pedro -> FTC round
+ * trip came back as (-x, -y, h - pi), and the MT2 yaw seed was 180 deg off (latent: useMt2 is off).
+ */
+object FtcFieldFrame {
+    const val HALF_FIELD_IN = 72.0
+
+    fun toPedroX(ftcX: Double, ftcY: Double): Double = ftcY + HALF_FIELD_IN
+
+    fun toPedroY(ftcX: Double, ftcY: Double): Double = HALF_FIELD_IN - ftcX
+
+    fun toPedroHeading(ftcHeadingRad: Double): Double = ftcHeadingRad - PI / 2
+
+    fun toFtcX(pedroX: Double, pedroY: Double): Double = HALF_FIELD_IN - pedroY
+
+    fun toFtcY(pedroX: Double, pedroY: Double): Double = pedroX - HALF_FIELD_IN
+
+    fun pedroToFtcHeading(pedroHeadingRad: Double): Double = pedroHeadingRad + PI / 2
+}

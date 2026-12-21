@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap
 import com.qualcomm.robotcore.hardware.I2cDeviceSynchSimple
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.robotcore.external.navigation.VoltageUnit
+import org.firstinspires.ftc.teamcode.pedroPathing.LatchedLocalizer
 import org.firstinspires.ftc.teamcode.pedroPathing.PoseGuard
 
 /**
@@ -48,12 +49,14 @@ object Robot {
     val scheduler: CommandScheduler get() = CommandScheduler.getInstance()
 
     /**
-     * Pedro follower, or null until `pedroPathing/Constants` exists and the OpMode builds it.
-     * When set, [read] calls `update()` on it exactly once per loop.
+     * Pedro follower, or null until the OpMode builds it. When set, [read] refreshes its Pinpoint
+     * (one I2C read) and [write] calls `update()` on it exactly once per loop, AFTER every subsystem
+     * write. Pedro 3's update() drives the wheels, so this order lets subsystems validate the pose
+     * (Drive's watchdog and fallback) and set the commands before Pedro drives on it.
      */
     var follower: Follower? = null
 
-    /** Last plausible follower pose, tracked every loop; Pedro 2.1.x returns (0, 0, 0) at stop (issue #160). */
+    /** Last plausible follower pose, tracked every loop; a pose read at stop is not trusted (PoseGuard). */
     private val poseGuard = PoseGuard()
 
     var subsystems: Array<ISubsystem> = emptyArray()
@@ -132,12 +135,12 @@ object Robot {
         for (s in subsystems) s.start()
     }
 
-    /** Advance the follower once, then latch every subsystem's sensors. */
+    /** Read the follower's localizer once (no driving yet), then latch every subsystem's sensors. */
     fun read() {
         val f = follower
         if (f != null) {
-            f.update()
-            poseGuard.track(f.pose)
+            (f.localizer as? LatchedLocalizer)?.refresh()
+            poseGuard.track(f.pose())
         }
         for (s in subsystems) s.read()
         sampleVoltage()
@@ -149,8 +152,10 @@ object Robot {
         for (s in subsystems) s.update()
     }
 
+    /** Every subsystem's writes, then one follower update (its wheel writes, on this loop's pose). */
     fun write() {
         for (s in subsystems) s.write()
+        follower?.update()
     }
 
     /** Append every subsystem's telemetry. Telemetry frames only. */
@@ -163,7 +168,7 @@ object Robot {
         scheduler.cancelAll()
         val f = follower ?: return
         try {
-            Globals.saveHandoffPose(poseGuard.pose ?: f.pose) // rejects NaN, off-field and the (0, 0, 0) placeholder
+            Globals.saveHandoffPose(poseGuard.pose ?: f.pose()) // rejects NaN, off-field and the (0, 0, 0) placeholder
         } catch (e: Exception) {
             // stop() must never throw; a lost handoff falls back to the file or a known pose.
         }

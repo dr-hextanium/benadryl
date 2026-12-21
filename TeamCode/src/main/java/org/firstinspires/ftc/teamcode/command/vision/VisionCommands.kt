@@ -17,7 +17,7 @@ class VisionRelocalize(private val vision: Vision, private val drive: Drive) : C
     }
 
     override fun execute() {
-        vision.setRobotHeading(drive.pose.heading)
+        vision.setRobotHeading(drive.headingRad)
         if (vision.shouldRelocalize(drive.pose, drive.speedInPerSec, drive.angularVelRadPerSec)) {
             drive.relocalize(vision.botpose)
             vision.markRelocalized()

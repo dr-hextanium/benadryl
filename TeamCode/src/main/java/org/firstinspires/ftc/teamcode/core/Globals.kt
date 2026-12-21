@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode.core
 
-import com.pedropathing.geometry.Pose
+import com.pedropathing.math.Pose
 import kotlin.math.PI
 
 /**
@@ -33,7 +33,7 @@ object Field {
     /** Heading (rad) rotated 180 degrees, wrapped into [0, 2*PI). */
     fun rotateHeading(headingRad: Double): Double = normalizeAngle(headingRad + PI)
 
-    fun rotate(pose: Pose): Pose = Pose(rotateX(pose.x), rotateY(pose.y), rotateHeading(pose.heading))
+    fun rotate(pose: Pose): Pose = Pose(rotateX(pose.x()), rotateY(pose.y()), rotateHeading(pose.heading()))
 
     @Deprecated("Field is rotationally symmetric", ReplaceWith("rotateX(x)"))
     fun mirrorX(x: Double): Double = rotateX(x)
@@ -130,9 +130,9 @@ object Globals {
             poseFile,
             FlatJson.write(
                 mapOf(
-                    "pose.x" to pose.x,
-                    "pose.y" to pose.y,
-                    "pose.heading" to pose.heading,
+                    "pose.x" to pose.x(),
+                    "pose.y" to pose.y(),
+                    "pose.heading" to pose.heading(),
                     "pose.timeMs" to nowMs.toDouble(),
                     "pose.valid" to true,
                 ),
@@ -164,9 +164,9 @@ object Globals {
      * localizer drift, and not Pedro's exact origin placeholder.
      */
     fun isPlausible(pose: Pose): Boolean {
-        val x = pose.x
-        val y = pose.y
-        val h = pose.heading
+        val x = pose.x()
+        val y = pose.y()
+        val h = pose.heading()
         if (!x.isFinite() || !y.isFinite() || !h.isFinite()) return false
         if (x == 0.0 && y == 0.0 && h == 0.0) return false
         val margin = POSE_FIELD_MARGIN_IN
