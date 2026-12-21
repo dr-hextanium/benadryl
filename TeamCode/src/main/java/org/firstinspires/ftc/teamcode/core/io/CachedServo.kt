@@ -15,6 +15,8 @@ import kotlin.math.abs
  * - Optional [minWriteIntervalSec]: a servo cannot act faster than its PWM frame (about 20 ms at
  *   50 Hz), so a target that changes every loop can be rate limited. The newest target still lands
  *   once the interval passes. Default 0 (off).
+ * - Keepalive: an unchanged target is re-sent once [IoConfig.keepaliveMs] has passed since the
+ *   last write, bypassing [epsilon] and the rate limit.
  *
  * PWM: [disable] cuts the pulse train so the servo goes limp (saves current and heat while parked);
  * [enable] restores it and invalidates the cache, so re-commanding the same position after a
@@ -40,14 +42,15 @@ class CachedServo @JvmOverloads constructor(
         set(value) {
             if (!value.isFinite()) return
             val target = value.coerceIn(0.0, 1.0)
-            if (hasSent) {
+            val now = clock.seconds()
+            if (hasSent && !IoConfig.keepaliveDue(lastWriteSec, now)) {
                 if (abs(target - lastSent) <= epsilon) return
-                if (minWriteIntervalSec > 0.0 && clock.seconds() - lastWriteSec < minWriteIntervalSec) return
+                if (minWriteIntervalSec > 0.0 && now - lastWriteSec < minWriteIntervalSec) return
             }
             servo.position = target
             lastSent = target
             hasSent = true
-            if (minWriteIntervalSec > 0.0) lastWriteSec = clock.seconds()
+            lastWriteSec = now
         }
 
     /** Turn the PWM signal on. The next [position] write always reaches hardware. */

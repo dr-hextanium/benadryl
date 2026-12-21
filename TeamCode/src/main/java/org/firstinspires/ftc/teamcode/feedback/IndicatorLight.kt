@@ -16,6 +16,13 @@ object IndicatorPalette {
     const val BLUE = 4
     const val WHITE = 5
 
+    /**
+     * Steady alliance colors. Full brightness on purpose: [nearest] snaps dim colors (for example
+     * 0x400000) to [OFF], which would leave the robot light dark between cues.
+     */
+    const val ALLIANCE_RED_RGB = 0xFF0000
+    const val ALLIANCE_BLUE_RGB = 0x0000FF
+
     private val reference = intArrayOf(0x000000, 0xFF0000, 0xFFA000, 0x00FF00, 0x0000FF, 0xFFFFFF)
 
     /** Palette index closest to [rgb] (0xRRGGBB) in RGB space. */

@@ -12,6 +12,7 @@ import org.firstinspires.ftc.teamcode.control.TimeSource
 import org.firstinspires.ftc.teamcode.core.Devices
 import org.firstinspires.ftc.teamcode.core.HardwareNames
 import org.firstinspires.ftc.teamcode.core.ISubsystem
+import org.firstinspires.ftc.teamcode.core.Robot
 import org.firstinspires.ftc.teamcode.core.Tunables
 import org.firstinspires.ftc.teamcode.core.io.CachedMotor
 import kotlin.math.max
@@ -37,6 +38,8 @@ object ShooterConfig {
     /** Idle speed while "idle" is on and no shot is requested. 0 = coast. */
     @JvmField var idleRpm = 1200.0
     @JvmField var idleEnabled = false
+    /** Idle cap while the battery is low. 0 = no idle on a low battery. */
+    @JvmField var lowBatteryIdleRpm = 0.0
 
     // Readiness and shot detection
     @JvmField var readyToleranceRpm = 80.0
@@ -77,6 +80,8 @@ object ShooterConfig {
     @JvmField var stallMinPower = 0.3
     @JvmField var stallRpm = 150.0
     @JvmField var stallMs = 1000.0
+    /** A STALL fault clears itself after this long (a retry). 0 = only on release or gamepad2 clear. */
+    @JvmField var stallClearMs = 3000.0
     /** A sample more than this far from the last one is rejected as a glitch. */
     @JvmField var maxVelocityJumpRpm = 1500.0
     /** Consecutive bad velocity samples before falling back to open loop. */
@@ -85,6 +90,16 @@ object ShooterConfig {
     @JvmField var spinUpTimeoutMs = 2500.0
     /** Open-loop fallback counts as "ready" after spinning this long. */
     @JvmField var openLoopSpinUpMs = 1500.0
+    /**
+     * Dead encoder: commanded at least [deadSensorMinPower] while the raw speed stays within
+     * [deadSensorMaxRpm] of zero for [deadSensorMs]. Keep [deadSensorMs] below [stallMs].
+     */
+    @JvmField var deadSensorMinPower = 0.3
+    @JvmField var deadSensorMaxRpm = 30.0
+    @JvmField var deadSensorMs = 500.0
+    /** Fixed open-loop shot power per preset while DEGRADED (dead sensor or gamepad2 manual). */
+    @JvmField var degradedNearPower = 0.68
+    @JvmField var degradedFarPower = 0.88
 
     // Hardware directions and encoder source
     @JvmField var leftReversed = true
@@ -105,6 +120,7 @@ object ShooterConfig {
         Tunables.register("shooter.farRpm", ::farRpm)
         Tunables.register("shooter.idleRpm", ::idleRpm)
         Tunables.register("shooter.idleEnabled", ::idleEnabled)
+        Tunables.register("shooter.lowBatteryIdleRpm", ::lowBatteryIdleRpm)
         Tunables.register("shooter.readyToleranceRpm", ::readyToleranceRpm)
         Tunables.register("shooter.readyExitToleranceRpm", ::readyExitToleranceRpm)
         Tunables.register("shooter.readyHoldMs", ::readyHoldMs)
@@ -134,10 +150,16 @@ object ShooterConfig {
         Tunables.register("shooter.stallMinPower", ::stallMinPower)
         Tunables.register("shooter.stallRpm", ::stallRpm)
         Tunables.register("shooter.stallMs", ::stallMs)
+        Tunables.register("shooter.stallClearMs", ::stallClearMs)
         Tunables.register("shooter.maxVelocityJumpRpm", ::maxVelocityJumpRpm)
         Tunables.register("shooter.sensorDeadLoops", ::sensorDeadLoops)
         Tunables.register("shooter.spinUpTimeoutMs", ::spinUpTimeoutMs)
         Tunables.register("shooter.openLoopSpinUpMs", ::openLoopSpinUpMs)
+        Tunables.register("shooter.deadSensorMinPower", ::deadSensorMinPower)
+        Tunables.register("shooter.deadSensorMaxRpm", ::deadSensorMaxRpm)
+        Tunables.register("shooter.deadSensorMs", ::deadSensorMs)
+        Tunables.register("shooter.degradedNearPower", ::degradedNearPower)
+        Tunables.register("shooter.degradedFarPower", ::degradedFarPower)
         Tunables.register("shooter.leftReversed", ::leftReversed)
         Tunables.register("shooter.rightReversed", ::rightReversed)
         Tunables.register("shooter.encoderOnLeft", ::encoderOnLeft)
@@ -169,10 +191,14 @@ enum class ShotPreset { NEAR, FAR }
  *
  * Failsafes:
  * - Either motor missing: runs on the other one; both missing: [Health.ABSENT], does nothing.
- * - Velocity NaN or glitching for [ShooterConfig.sensorDeadLoops] loops: open loop (`kS + kV*t`),
- *   readiness becomes time based, [Health.DEGRADED], FALLBACK_ENGAGED once.
+ * - Dead speed sensor ([Health.DEGRADED], FALLBACK_ENGAGED once): velocity NaN or glitching for
+ *   [ShooterConfig.sensorDeadLoops] loops, or frozen near zero while powered ([DeadSensorDetector],
+ *   an unplugged encoder). Open loop at a fixed power per preset ([OpenLoopPower]); readiness
+ *   becomes time based. Latched until [reset].
  * - Overspeed, overcurrent, stall or reversed rotation ([ShooterGuard]): power 0,
- *   [Health.FAULT], until the whole target (shot and idle) drops to zero or [clearFault].
+ *   [Health.FAULT], until the shot request is released (idle does not hold it), the whole target
+ *   drops to zero, [clearFault], or for a STALL [ShooterConfig.stallClearMs].
+ * - Low battery: idle capped at [ShooterConfig.lowBatteryIdleRpm]. Slow loops shed current reads.
  * - Speed is signed: a wheel spinning backwards never reads as ready.
  * - [forceManual]: gamepad2 open-loop mode (same as the sensor fallback). [disabled]: power 0.
  * - No motor power before [start].
@@ -192,6 +218,8 @@ class Shooter(
     private val shots = ShotDetector()
     private val guard = ShooterGuard()
     private val sanity = VelocitySanity()
+    private val deadSensor = DeadSensorDetector()
+    private val spinUpTimer = SpinUpTimer()
     private val setpoint = SlewLimiter()
     private val limiter = CurrentLimiter()
     private val leftCurrentThrottle = Throttle(0.1)
@@ -208,6 +236,7 @@ class Shooter(
     // Latched sensors
     var measuredRpm: Double = 0.0
         private set
+    private var rawRpm = Double.NaN
     private var leftAmps = Double.NaN
     private var rightAmps = Double.NaN
     private var ampsSample = Double.NaN
@@ -233,16 +262,23 @@ class Shooter(
     val shotCount: Int get() = shots.shotCount
     val fault: ShooterFault get() = guard.fault
 
-    /** A shot is requested and the wheel has not reached speed within the timeout. */
+    /**
+     * A shot is requested and the wheel has not been ready for [ShooterConfig.spinUpTimeoutMs],
+     * counted from the last loss of readiness (or from the request when it was never ready).
+     */
     var spinUpTimedOut: Boolean = false
         private set
 
     /** True when the wheel may be fed: ready, or the open-loop fallback has spun long enough. */
     val canFeed: Boolean get() = shotTargetRpm > 0.0 && isReady && guard.fault == ShooterFault.NONE && !disabled
 
-    /** Spinning for a shot with no fault, at speed or not. The gamepad2 manual-feed precondition. */
+    /**
+     * Spinning for a shot with no fault, at speed or not. The gamepad2 manual-feed precondition.
+     * In open loop (DEGRADED mode) it does not need power > 0: the operator decides by ear.
+     */
     val isSpinningForShot: Boolean
-        get() = shotTargetRpm > 0.0 && power > 0.0 && guard.fault == ShooterFault.NONE && !disabled
+        get() = shotTargetRpm > 0.0 && guard.fault == ShooterFault.NONE && !disabled &&
+            (power > 0.0 || openLoop)
 
     override val health: Health
         get() = when {
@@ -287,7 +323,10 @@ class Shooter(
 
     fun resetShotCount() = shots.resetCount()
 
-    /** Drop a latched fault without dropping the spin request (gamepad2 "retry"). */
+    /**
+     * Drop a latched fault without dropping the spin request (gamepad2 "retry"). A dead speed
+     * sensor is a mode, not a fault: it stays open loop until [reset].
+     */
     fun clearFault() = guard.clear()
 
     override fun start() {
@@ -301,6 +340,7 @@ class Shooter(
         targetRpm = 0.0
         power = 0.0
         measuredRpm = 0.0
+        rawRpm = Double.NaN
         leftAmps = Double.NaN
         rightAmps = Double.NaN
         ampsSample = Double.NaN
@@ -314,6 +354,8 @@ class Shooter(
         shots.reset()
         guard.clear()
         sanity.reset()
+        deadSensor.reset()
+        spinUpTimer.reset()
         setpoint.reset(0.0)
         limiter.reset()
         leftCurrentThrottle.reset()
@@ -343,11 +385,13 @@ class Shooter(
         if (useRight) { sum += right.velocity; n++ }
         val sign = if (ShooterConfig.encoderReversed) -1.0 else 1.0
         val raw = if (n > 0) sign * FlywheelMath.rpmFromTicksPerSec(sum / n) else Double.NaN
+        rawRpm = raw
         measuredRpm = sanity.accept(raw, ShooterConfig.maxVelocityJumpRpm)
 
-        // Current only when a feature needs it, throttled and staggered (not in the bulk packet).
+        // Current only when a feature needs it, throttled and staggered (not in the bulk packet),
+        // and shed on slow loops.
         ampsSample = Double.NaN
-        if (ShooterConfig.spinUpCurrentLimitAmps > 0.0 || ShooterConfig.overcurrentAmps > 0.0) {
+        if ((ShooterConfig.spinUpCurrentLimitAmps > 0.0 || ShooterConfig.overcurrentAmps > 0.0) && !Robot.shed.skipCurrent) {
             val now = clock.seconds()
             leftCurrentThrottle.periodSec = ShooterConfig.currentPeriodMs / 1000.0
             leftCurrentThrottle.phaseSec = ShooterConfig.currentPhaseLeftMs / 1000.0
@@ -371,7 +415,8 @@ class Shooter(
 
         targetRpm = when {
             shotTargetRpm > 0.0 -> shotTargetRpm
-            idleEnabled && ShooterConfig.idleRpm > 0.0 -> ShooterConfig.idleRpm
+            idleEnabled && ShooterConfig.idleRpm > 0.0 ->
+                ShooterTargets.idleRpm(ShooterConfig.idleRpm, Robot.battery.isLow, ShooterConfig.lowBatteryIdleRpm)
             else -> 0.0
         }
         if (disabled || !started || !isPresent) {
@@ -380,11 +425,18 @@ class Shooter(
             readiness.reset()
             spinStartSec = Double.NaN
             spinUpTimedOut = false
+            spinUpTimer.reset()
             fallbackSignal.update(false)
             return
         }
 
-        val sensorDead = sanity.badStreak >= ShooterConfig.sensorDeadLoops
+        // Last loop's applied power vs this loop's raw speed; runs before the guard so a dead
+        // encoder falls back to open loop before the stall check would cut power.
+        deadSensor.update(
+            now, power, rawRpm,
+            ShooterConfig.deadSensorMinPower, ShooterConfig.deadSensorMaxRpm, ShooterConfig.deadSensorMs / 1000.0,
+        )
+        val sensorDead = sanity.deadStreak >= ShooterConfig.sensorDeadLoops || deadSensor.isDead
         openLoop = forceManual || sensorDead
         fallbackSignal.update(openLoop)
 
@@ -399,7 +451,14 @@ class Shooter(
         val sp = setpoint.step(targetRpm, dt)
 
         if (openLoop) {
-            power = FlywheelLaw.power(sp, 0.0, Double.NaN, ShooterConfig.kS, ShooterConfig.kV, 0.0, 0.0)
+            power = if (shotTargetRpm > 0.0) {
+                OpenLoopPower.forTarget(
+                    shotTargetRpm, ShooterConfig.nearRpm, ShooterConfig.farRpm,
+                    ShooterConfig.degradedNearPower, ShooterConfig.degradedFarPower,
+                )
+            } else {
+                FlywheelLaw.power(sp, 0.0, Double.NaN, ShooterConfig.kS, ShooterConfig.kV, 0.0, 0.0)
+            }
             // Time-based readiness: no trustworthy speed to compare against.
             readiness.reset()
             if (shotTargetRpm > 0.0 && spinningSec * 1000.0 >= ShooterConfig.openLoopSpinUpMs) {
@@ -421,8 +480,9 @@ class Shooter(
             )
         }
 
-        spinUpTimedOut = shotTargetRpm > 0.0 && !readiness.isReady &&
-            spinningSec * 1000.0 >= ShooterConfig.spinUpTimeoutMs
+        spinUpTimedOut = spinUpTimer.update(
+            now, shotTargetRpm > 0.0, readiness.isReady, ShooterConfig.spinUpTimeoutMs / 1000.0,
+        )
 
         guard.update(
             now, targetRpm > 0.0, power, if (openLoop) Double.NaN else measuredRpm, ampsSample,
@@ -430,6 +490,8 @@ class Shooter(
             ShooterConfig.stallMinPower, ShooterConfig.stallRpm,
             // Stall needs a speed reading; in open loop only overspeed/overcurrent can trip.
             if (openLoop) 0.0 else ShooterConfig.stallMs / 1000.0,
+            shotRequested = shotTargetRpm > 0.0,
+            stallClearSec = ShooterConfig.stallClearMs / 1000.0,
         )
         if (guard.fault != ShooterFault.NONE) {
             power = 0.0
@@ -440,6 +502,7 @@ class Shooter(
             shots.update(
                 now, shotTargetRpm, measuredRpm, readiness.isReady,
                 ShooterConfig.shotDipRpm, ShooterConfig.shotMinIntervalMs / 1000.0,
+                ShooterConfig.readyToleranceRpm,
             )
         }
     }

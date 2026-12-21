@@ -18,7 +18,7 @@ enum class FeedbackEvent(
     INTAKE_JAM(90, RumblePattern.LONG, IndicatorPalette.RED),
     AUTO_END(85, RumblePattern.LONG, IndicatorPalette.WHITE, oncePerMatch = true),
     FALLBACK_ENGAGED(80, RumblePattern.TRIPLE_TAP, IndicatorPalette.AMBER),
-    LOW_BATTERY(75, RumblePattern.DOUBLE_TAP, IndicatorPalette.AMBER),
+    LOW_BATTERY(75, RumblePattern.DOUBLE_TAP, IndicatorPalette.AMBER, oncePerMatch = true),
     LOCALIZATION_RESET(70, RumblePattern.DOUBLE_TAP, IndicatorPalette.BLUE),
     TIME_20(65, RumblePattern.TRIPLE_TAP, IndicatorPalette.RED, oncePerMatch = true),
     HEADING_RESET(60, RumblePattern.TAP, IndicatorPalette.BLUE),

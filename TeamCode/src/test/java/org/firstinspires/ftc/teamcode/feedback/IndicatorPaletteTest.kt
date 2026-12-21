@@ -21,6 +21,12 @@ class IndicatorPaletteTest {
     }
 
     @Test
+    fun allianceSteadyColorsLightTheAllianceColor() {
+        assertEquals(IndicatorPalette.RED, IndicatorPalette.nearest(IndicatorPalette.ALLIANCE_RED_RGB))
+        assertEquals(IndicatorPalette.BLUE, IndicatorPalette.nearest(IndicatorPalette.ALLIANCE_BLUE_RGB))
+    }
+
+    @Test
     fun configuredCueDurationCoversBlipsAndMinimum() {
         val cue = Cue(0, 0, listOf(Blip(1.0, 100), Blip(0.0, 100)), minShowSec = 0.5)
         assertEquals(0.5, cue.durationSec, 1e-9)

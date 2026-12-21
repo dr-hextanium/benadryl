@@ -72,6 +72,9 @@ object Robot {
     @JvmField
     var loopSlow: Boolean = false
 
+    /** What to shed this loop while [loopSlow] (vision, current reads). Updated at the top of [read]. */
+    val shed = LoadShedder()
+
     private val warningList = ArrayList<String>()
 
     /** Init-time problems (missing devices, bad config) for the driver station. Never cleared mid-run. */
@@ -97,6 +100,7 @@ object Robot {
         poseGuard.reset()
         battery.reset()
         loopSlow = false
+        shed.reset()
         lastVoltageSampleNs = 0L
         warningList.clear()
         Automation.disabled = false
@@ -134,6 +138,7 @@ object Robot {
 
     /** Advance the follower once, then latch every subsystem's sensors. */
     fun read() {
+        shed.update(loopSlow)
         val f = follower
         if (f != null) {
             f.update()
