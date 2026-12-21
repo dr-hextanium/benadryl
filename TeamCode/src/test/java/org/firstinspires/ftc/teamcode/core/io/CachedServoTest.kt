@@ -12,6 +12,32 @@ class CachedServoTest {
     private val clock = FakeTimeSource()
 
     @Test
+    fun unchangedTargetIsResentAfterKeepalive() {
+        IoConfig.keepaliveMs = 250.0
+        val s = CachedServo(fake, clock = clock)
+        s.position = 0.5
+        clock.advance(0.24)
+        s.position = 0.5
+        assertEquals(1, fake.writes)
+        clock.advance(0.01)
+        s.position = 0.5
+        assertEquals(2, fake.writes)
+        clock.advance(0.1)
+        s.position = 0.5
+        assertEquals(2, fake.writes)
+    }
+
+    @Test
+    fun keepaliveBypassesRateLimit() {
+        IoConfig.keepaliveMs = 250.0
+        val s = CachedServo(fake, epsilon = 0.0, minWriteIntervalSec = 1.0, clock = clock)
+        s.position = 0.5
+        clock.advance(0.3)
+        s.position = 0.5
+        assertEquals(2, fake.writes)
+    }
+
+    @Test
     fun suppressesWritesWithinEpsilon() {
         val s = CachedServo(fake, epsilon = 0.01)
         s.position = 0.5

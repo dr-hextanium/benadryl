@@ -15,7 +15,7 @@ Tunables: `TeleopConfig` (keys `teleop.*`).
    left  turret trim CCW +        right turret trim CW         circle    -
    down  rpm trim -                                    cross     -
  left stick: drive (field-centric)          right stick X: rotate
- L3 (click): relocalize at LOADING ZONE     R3 (click): heading reset
+ L3 (hold): relocalize at LOADING ZONE      R3 (hold): heading reset
 ```
 
 | Input | Action |
@@ -26,8 +26,8 @@ Tunables: `TeleopConfig` (keys `teleop.*`).
 | L1 hold | Outtake (unjam). Wins over L2 |
 | R2 hold | SHOOT: turret aims at the up CELL, flywheel spins for the distance, the gate feeds only when the wheel is at speed (and in AIM, when the aim is valid and the turret is on target). Release: gate closes, flywheel back to idle |
 | R1 hold | Slow / precision drive |
-| R3 | Heading reset: the way the robot faces becomes "forward" |
-| L3 | Relocalize: robot back flat on your side wall, centered on your LOADING ZONE, facing the field |
+| R3 hold | Heading reset (hold `teleop.resetHoldSec`, 0.3 s; fires once per hold): the way the robot faces becomes "forward" |
+| L3 hold | Relocalize (hold `teleop.resetHoldSec`, 0.3 s; fires once per hold): robot back flat on your side wall, centered on your LOADING ZONE, facing the field |
 | Triangle | Depollinator stow / deploy |
 | Square | Aim fallback: AIM (auto) -> FIXED (turret straight) -> MANUAL (gamepad2 right stick) -> AIM |
 | Dpad left / right | Turret trim +/- 1 deg (AIM only), max +/- 10. Kept for the whole match |
@@ -48,7 +48,7 @@ and the never-feed-below-speed interlock keep working.
 | Right stick X | Manual turret (when aim mode is MANUAL or turret forced manual) |
 | Left stick Y | Manual Depollinator (when forced manual) |
 | L2 hold | Spin the flywheel at the preset (shoot without gamepad1) |
-| R2 hold | Manual feed: gate opens once the wheel spins, at speed or not (after a spin-up timeout or speed-sensor fault) |
+| R2 hold | Manual feed: gate opens once the wheel spins, at speed or not. Works only after a spin-up timeout (wheel not ready for `shooter.spinUpTimeoutMs` since it last lost readiness), with the shooter DEGRADED (open loop), or with the FEEDER override on |
 | Dpad up / down | Preset FAR / NEAR (used when AIM is off or invalid) |
 | Triangle | HIVE: flip which CELL is up (when tracking is wrong) |
 | Share | Clear faults (shooter cutoff, intake jam give-up) |
@@ -77,8 +77,8 @@ Override buttons (with L1 or R1 held):
 | INTAKE_JAM | Jam auto-reverse gave up |
 | FALLBACK_ENGAGED | A subsystem fell back, or automation toggled |
 | TIME_60 / TIME_20 | 60 s and 20 s of teleop left |
-| LOW_BATTERY | Battery sagged low |
-| HEADING_RESET / LOCALIZATION_RESET | R3 / L3 confirm |
+| LOW_BATTERY | Battery sagged low (once per match; idle speed capped, intake power scaled) |
+| HEADING_RESET / LOCALIZATION_RESET | R3 / L3 confirm (automatic vision corrections are silent) |
 
 Every event has a cooldown and priority (`feedback/`), so nothing spams.
 
@@ -93,11 +93,11 @@ gamepad2 options or `teleop.debugTelemetry`.
 If the localizer reports a NaN, off-field or teleported pose, the wheels stop for one loop, then
 the robot drives robot-centric on its own mecanum mix (Pedro bypassed), shown as `DIRECT DRIVE`
 with one amber triple rumble. It returns to field-centric after `drive.resumeLoops` good loops.
-A heading teleport needs R3: point the robot away from you (your forward) and press R3 to
+A heading teleport needs R3: point the robot away from you (your forward) and hold R3 to
 re-seed the heading.
 
 ## Start pose
 
 The auto handoff pose (saved at auto stop) and HIVE state are used when valid and younger than
 `teleop.handoffMaxAgeSec`. Otherwise the robot assumes the audience-wall start and init shows
-"FALLBACK, press L3 at LOADING ZONE".
+"FALLBACK, hold L3 at LOADING ZONE".

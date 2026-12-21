@@ -53,6 +53,7 @@ class DriverControlsTest {
         TeleopConfig.rpmTrimMax = 100.0
         TeleopConfig.automationChordSec = 1.0
         TeleopConfig.feedNeedsTurretOnTarget = true
+        TeleopConfig.resetHoldSec = 0.3
     }
 
     @Test
@@ -155,9 +156,23 @@ class DriverControlsTest {
     }
 
     @Test
-    fun gamepad2ManualFeedWorksWithoutShooting() {
+    fun gamepad2ManualFeedOnlyWhenAllowed() {
         gp2.r2 = 1.0; step()
-        assertTrue(controls.feedRequested(aimValid = false, turretOnTarget = false))
+        assertFalse(controls.feedRequested(aimValid = false, turretOnTarget = false))
+        assertFalse(controls.feedRequested(aimValid = false, turretOnTarget = false, manualFeedAllowed = false))
+        assertTrue(controls.feedRequested(aimValid = false, turretOnTarget = false, manualFeedAllowed = true))
+    }
+
+    @Test
+    fun manualFeedAllowedOnTimeoutDegradedOrFeederOverride() {
+        assertFalse(controls.manualFeedAllowed(spinUpTimedOut = false, shooterDegraded = false))
+        assertTrue(controls.manualFeedAllowed(spinUpTimedOut = true, shooterDegraded = false))
+        assertTrue(controls.manualFeedAllowed(spinUpTimedOut = false, shooterDegraded = true))
+        gp2.l1 = true; step()
+        tap { gp2.triangle = it }
+        gp2.l1 = false; step()
+        assertTrue(controls.isForceManual(Override.FEEDER))
+        assertTrue(controls.manualFeedAllowed(spinUpTimedOut = false, shooterDegraded = false))
     }
 
     @Test
@@ -205,13 +220,36 @@ class DriverControlsTest {
     }
 
     @Test
-    fun headingResetAndRelocalizeAreSingleLoopEdges() {
-        gp1.r3 = true; step()
-        assertTrue(controls.headingResetRequested)
-        step()
-        assertFalse(controls.headingResetRequested)
-        gp1.l3 = true; step()
-        assertTrue(controls.relocalizeRequested)
+    fun headingResetAndRelocalizeIgnoreATap() {
+        var fired = false
+        gp1.r3 = true; gp1.l3 = true
+        repeat(5) {
+            step()
+            fired = fired || controls.headingResetRequested || controls.relocalizeRequested
+        }
+        gp1.r3 = false; gp1.l3 = false; step()
+        assertFalse(fired)
+    }
+
+    @Test
+    fun headingResetAndRelocalizeFireOncePerHold() {
+        var resets = 0
+        var relocalizes = 0
+        gp1.r3 = true; gp1.l3 = true
+        repeat(60) {
+            step()
+            if (controls.headingResetRequested) resets++
+            if (controls.relocalizeRequested) relocalizes++
+        }
+        assertEquals(1, resets)
+        assertEquals(1, relocalizes)
+        gp1.r3 = false; gp1.l3 = false; step()
+        gp1.r3 = true
+        repeat(20) {
+            step()
+            if (controls.headingResetRequested) resets++
+        }
+        assertEquals(2, resets)
     }
 
     @Test

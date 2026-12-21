@@ -48,6 +48,18 @@ class FeedbackEngineTest {
     }
 
     @Test
+    fun lowBatteryPlaysOncePerMatch() {
+        engine.report(LOW_BATTERY, true)
+        at(0.0)
+        assertNotNull(engine.takeStarted())
+        engine.report(LOW_BATTERY, false)
+        at(5.0)
+        engine.report(LOW_BATTERY, true)
+        at(10.0)
+        assertNull(engine.takeStarted())
+    }
+
+    @Test
     fun cooldownSuppressesRepeats() {
         engine.signal(SHOT_READY)
         engine.takeStarted()

@@ -13,6 +13,7 @@ import org.firstinspires.ftc.teamcode.control.TimeSource
 import org.firstinspires.ftc.teamcode.core.Devices
 import org.firstinspires.ftc.teamcode.core.HardwareNames
 import org.firstinspires.ftc.teamcode.core.ISubsystem
+import org.firstinspires.ftc.teamcode.core.Robot
 import org.firstinspires.ftc.teamcode.core.Tunables
 import org.firstinspires.ftc.teamcode.field.FtcFieldFrame
 import kotlin.math.abs
@@ -37,6 +38,12 @@ object VisionConfig {
     @JvmField var maxTurnDegPerSec = 20.0
     /** Vision pose farther than this from odometry is rejected as an outlier. */
     @JvmField var maxCorrectionIn = 24.0
+    /**
+     * Corrections smaller than both of these are skipped (odometry already agrees; applying them
+     * only adds jitter). Translation in inches, heading in degrees.
+     */
+    @JvmField var minCorrectionIn = 1.0
+    @JvmField var minCorrectionDeg = 2.0
     /** Minimum time between two relocalizations. */
     @JvmField var relocalizeCooldownMs = 1000.0
     /** Results unchanged (same timestamp) this long mean the camera stopped updating. */
@@ -62,6 +69,8 @@ object VisionConfig {
         Tunables.register("vision.maxSpeedInPerSec", ::maxSpeedInPerSec)
         Tunables.register("vision.maxTurnDegPerSec", ::maxTurnDegPerSec)
         Tunables.register("vision.maxCorrectionIn", ::maxCorrectionIn)
+        Tunables.register("vision.minCorrectionIn", ::minCorrectionIn)
+        Tunables.register("vision.minCorrectionDeg", ::minCorrectionDeg)
         Tunables.register("vision.relocalizeCooldownMs", ::relocalizeCooldownMs)
         Tunables.register("vision.frozenMs", ::frozenMs)
         Tunables.register("vision.tagHeightsEnabled", ::tagHeightsEnabled)
@@ -96,6 +105,17 @@ object VisionGate {
             speedInPerSec.isFinite() && speedInPerSec <= maxSpeedInPerSec &&
             turnDegPerSec.isFinite() && abs(turnDegPerSec) <= maxTurnDegPerSec &&
             correctionIn.isFinite() && correctionIn <= maxCorrectionIn
+
+    /**
+     * True when the correction is big enough to be worth applying: at least [minCorrectionIn]
+     * of translation or [minCorrectionDeg] of heading (either sign). NaN never qualifies.
+     */
+    fun worthApplying(correctionIn: Double, headingErrorDeg: Double, minCorrectionIn: Double, minCorrectionDeg: Double): Boolean =
+        (correctionIn.isFinite() && correctionIn >= minCorrectionIn) ||
+            (headingErrorDeg.isFinite() && abs(headingErrorDeg) >= minCorrectionDeg)
+
+    /** Signed heading difference [visionRad] - [odometryRad], wrapped to (-180, 180] degrees. */
+    fun headingErrorDeg(visionRad: Double, odometryRad: Double): Double = Math.toDegrees(wrapPi(visionRad - odometryRad))
 }
 
 /**
@@ -104,7 +124,7 @@ object VisionGate {
  *
  * Exposes the latest botpose ([botpose], Pedro frame, inches) with [hasPose], [tagCount],
  * [latencyMs] and [stalenessMs]. [shouldRelocalize] applies [VisionGate]; a command performs the
- * actual `drive.relocalize`.
+ * actual `drive.relocalize`. Slow loops shed processing on alternate loops ([Robot.shed]).
  *
  * Reads are throttled ([VisionConfig.readPeriodMs]) and allocate (LLResult parsing is the SDK's);
  * the MT2 yaw upload is a network call and is throttled separately.
@@ -164,11 +184,15 @@ class Vision(
     fun shouldRelocalize(odometry: Pose, speedInPerSec: Double, turnRadPerSec: Double): Boolean {
         if (!active || !hasPose || frozen) return false
         if ((clock.seconds() - lastRelocalizeSec) * 1000.0 < VisionConfig.relocalizeCooldownMs) return false
+        val correctionIn = hypot(botpose.x() - odometry.x(), botpose.y() - odometry.y())
         return VisionGate.accept(
             hasPose, tagCount, latencyMs, stalenessMs, speedInPerSec, Math.toDegrees(turnRadPerSec),
-            hypot(botpose.x() - odometry.x(), botpose.y() - odometry.y()),
+            correctionIn,
             VisionConfig.minTags, VisionConfig.maxLatencyMs, VisionConfig.maxStalenessMs,
             VisionConfig.maxSpeedInPerSec, VisionConfig.maxTurnDegPerSec, VisionConfig.maxCorrectionIn,
+        ) && VisionGate.worthApplying(
+            correctionIn, VisionGate.headingErrorDeg(botpose.heading(), odometry.heading()),
+            VisionConfig.minCorrectionIn, VisionConfig.minCorrectionDeg,
         )
     }
 
@@ -214,7 +238,8 @@ class Vision(
     override fun read() {
         observedTagCount = 0
         val ll = limelight ?: return
-        if (!active) {
+        if (!active || Robot.shed.skipVision) {
+            // A shed loop must not leave last loop's pose looking fresh to the relocalize gate.
             hasPose = false
             return
         }

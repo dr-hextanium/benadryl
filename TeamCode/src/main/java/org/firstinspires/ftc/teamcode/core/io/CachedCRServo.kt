@@ -3,17 +3,19 @@ package org.firstinspires.ftc.teamcode.core.io
 import com.qualcomm.robotcore.hardware.CRServo
 import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.PwmControl
+import org.firstinspires.ftc.teamcode.control.TimeSource
 
 /**
  * [CRServo] wrapper with the same write rules as [CachedMotor] (see [PowerGate]) plus PWM
  * enable/disable. A disabled continuous servo coasts; [enable] invalidates the cache so the next
- * power command always lands.
+ * power command always lands. An unchanged power is re-sent every [IoConfig.keepaliveMs].
  */
 class CachedCRServo @JvmOverloads constructor(
     val servo: CRServo,
     powerThreshold: Double = CachedMotor.DEFAULT_POWER_THRESHOLD,
+    clock: TimeSource = TimeSource.SYSTEM,
 ) {
-    private val gate = PowerGate(powerThreshold)
+    private val gate = PowerGate(powerThreshold, clock, keepalive = true)
     private var cachedDirection: DcMotorSimple.Direction? = null
 
     var powerThreshold: Double

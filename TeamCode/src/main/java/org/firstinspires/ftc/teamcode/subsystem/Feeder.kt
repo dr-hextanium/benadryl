@@ -41,8 +41,9 @@ object FeederConfig {
  *
  * Never feeds below speed: an open request only opens the gate while [shooter] reports
  * [Shooter.canFeed]. Overrides (gamepad2):
- * - [forceManual]: open on request whenever the shooter is powered for a shot without a fault,
- *   even if not at speed (use after [Shooter.spinUpTimedOut] or a speed sensor fault).
+ * - [forceManual]: open on request whenever the shooter spins for a shot without a fault
+ *   ([Shooter.isSpinningForShot]), even if not at speed. Teleop sets it only after
+ *   [Shooter.spinUpTimedOut], with the shooter DEGRADED, or with the FEEDER override on.
  * - [disabled]: gate held closed.
  * Gate missing: [Health.ABSENT]. No servo motion before [start].
  */

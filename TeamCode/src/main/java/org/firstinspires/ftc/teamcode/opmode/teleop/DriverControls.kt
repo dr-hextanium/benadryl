@@ -18,6 +18,9 @@ object TeleopConfig {
     /** options+share held this long toggles all automation. */
     @JvmField var automationChordSec = 1.0
 
+    /** L3 relocalize and R3 heading reset fire once per hold of at least this long (a bump never resets). */
+    @JvmField var resetHoldSec = 0.3
+
     /** In AIM, R2 feeds only once the turret reports it is on target. */
     @JvmField var feedNeedsTurretOnTarget = true
 
@@ -50,6 +53,7 @@ object TeleopConfig {
         Tunables.register("teleop.rpmTrimStep", ::rpmTrimStep)
         Tunables.register("teleop.rpmTrimMax", ::rpmTrimMax)
         Tunables.register("teleop.automationChordSec", ::automationChordSec)
+        Tunables.register("teleop.resetHoldSec", ::resetHoldSec)
         Tunables.register("teleop.feedNeedsTurretOnTarget", ::feedNeedsTurretOnTarget)
         Tunables.register("teleop.preAim", ::preAim)
         Tunables.register("teleop.idleBetweenShots", ::idleBetweenShots)
@@ -74,7 +78,8 @@ enum class Override { INTAKE, SHOOTER, TURRET, FEEDER, DEPOLLINATOR, DRIVE, VISI
 
 /**
  * options+share chord: fires once when both have been held for the hold time, re-arms only after
- * either is released, so holding on never toggles twice.
+ * either is released, so holding on never toggles twice. With `b = true` it is a single-button
+ * hold (L3 relocalize, R3 heading reset).
  */
 class ChordHold {
     private var since = Double.NaN
@@ -103,6 +108,8 @@ class ChordHold {
  */
 class DriverControls(private val driver: Pad, private val operator: Pad) {
     private val chord = ChordHold()
+    private val headingResetHold = ChordHold()
+    private val relocalizeHold = ChordHold()
 
     // ---- driving (gamepad1) ----
     /** Pedro teleop signs: forward +, strafe left +, turn counter-clockwise +. */
@@ -114,8 +121,12 @@ class DriverControls(private val driver: Pad, private val operator: Pad) {
         private set
     var slow = false
         private set
+
+    /** R3 held for [TeleopConfig.resetHoldSec]: true once per hold. */
     var headingResetRequested = false
         private set
+
+    /** L3 held for [TeleopConfig.resetHoldSec]: true once per hold. */
     var relocalizeRequested = false
         private set
 
@@ -161,7 +172,10 @@ class DriverControls(private val driver: Pad, private val operator: Pad) {
     var manualSpin = false
         private set
 
-    /** gamepad2 R2 held: open the gate as soon as the wheel is spinning, at speed or not. */
+    /**
+     * gamepad2 R2 held: open the gate as soon as the wheel is spinning, at speed or not. Acts only
+     * while [manualFeedAllowed].
+     */
     var manualFeed = false
         private set
     var hiveToggleRequested = false
@@ -187,6 +201,13 @@ class DriverControls(private val driver: Pad, private val operator: Pad) {
     /** Shooter wanted this loop (gamepad1 SHOOT or gamepad2 manual spin). */
     val wantsSpin: Boolean get() = shooting || manualSpin
 
+    /**
+     * gamepad2 manual feed is a fallback, not a second trigger: allowed only after the shooter
+     * timed out spinning up, while it runs DEGRADED (open loop), or with the FEEDER override on.
+     */
+    fun manualFeedAllowed(spinUpTimedOut: Boolean, shooterDegraded: Boolean): Boolean =
+        spinUpTimedOut || shooterDegraded || isForceManual(Override.FEEDER)
+
     fun update(nowSec: Double) {
         updateDriver(nowSec)
         updateOperator()
@@ -195,10 +216,11 @@ class DriverControls(private val driver: Pad, private val operator: Pad) {
     /**
      * Gate request for the gamepad1 SHOOT path. In AIM the shot must also be valid and, if
      * [TeleopConfig.feedNeedsTurretOnTarget], the turret settled. The [org.firstinspires.ftc.teamcode.subsystem.Feeder]
-     * still adds its own at-speed interlock on top of this.
+     * still adds its own at-speed interlock on top of this. gamepad2 manual feed counts only when
+     * [manualFeedAllowed] (see [DriverControls.manualFeedAllowed]).
      */
-    fun feedRequested(aimValid: Boolean, turretOnTarget: Boolean): Boolean {
-        if (manualFeed) return true
+    fun feedRequested(aimValid: Boolean, turretOnTarget: Boolean, manualFeedAllowed: Boolean = false): Boolean {
+        if (manualFeed && manualFeedAllowed) return true
         if (!shooting) return false
         if (effectiveAimMode != AimMode.AIM) return true
         return aimValid && (turretOnTarget || !TeleopConfig.feedNeedsTurretOnTarget)
@@ -219,8 +241,8 @@ class DriverControls(private val driver: Pad, private val operator: Pad) {
         strafe = -p.leftStick.x.value
         turn = -p.rightStick.x.value
         slow = p.r1.isDown
-        headingResetRequested = p.r3.pressed
-        relocalizeRequested = p.l3.pressed
+        headingResetRequested = headingResetHold.update(p.r3.isDown, true, nowSec, TeleopConfig.resetHoldSec)
+        relocalizeRequested = relocalizeHold.update(p.l3.isDown, true, nowSec, TeleopConfig.resetHoldSec)
 
         // Outtake wins over intake: it is the unjam.
         intakeMode = when {

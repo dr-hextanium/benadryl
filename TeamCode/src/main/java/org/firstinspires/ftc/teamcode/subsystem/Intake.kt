@@ -7,9 +7,11 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.HardwareMap
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.control.TimeSource
+import org.firstinspires.ftc.teamcode.core.BatteryLoad
 import org.firstinspires.ftc.teamcode.core.Devices
 import org.firstinspires.ftc.teamcode.core.HardwareNames
 import org.firstinspires.ftc.teamcode.core.ISubsystem
+import org.firstinspires.ftc.teamcode.core.Robot
 import org.firstinspires.ftc.teamcode.core.Tunables
 import org.firstinspires.ftc.teamcode.core.io.CachedMotor
 import org.firstinspires.ftc.teamcode.feedback.Feedback
@@ -21,6 +23,8 @@ object IntakeConfig {
     @JvmField var inPower = 1.0
     @JvmField var outPower = -0.8
     @JvmField var reversed = false
+    /** Intake/outtake power multiplier while the battery is low (1 = no scaling). */
+    @JvmField var lowBatteryPowerScale = 0.8
 
     /** Jam detection on/off (also off automatically if current reads fail). */
     @JvmField var jamDetectionEnabled = true
@@ -41,6 +45,7 @@ object IntakeConfig {
         Tunables.register("intake.inPower", ::inPower)
         Tunables.register("intake.outPower", ::outPower)
         Tunables.register("intake.reversed", ::reversed)
+        Tunables.register("intake.lowBatteryPowerScale", ::lowBatteryPowerScale)
         Tunables.register("intake.jamDetectionEnabled", ::jamDetectionEnabled)
         Tunables.register("intake.jamThresholdAmps", ::jamThresholdAmps)
         Tunables.register("intake.jamStallMs", ::jamStallMs)
@@ -66,7 +71,8 @@ enum class IntakeMode { STOP, IN, OUT }
  *
  * Failsafes: motor missing -> [Health.ABSENT]. Current read NaN or throwing -> jam detection off,
  * [Health.DEGRADED], FALLBACK_ENGAGED once. [forceManual] (gamepad2): raw power, no jam logic.
- * [disabled]: power 0. No power before [start].
+ * [disabled]: power 0. No power before [start]. Low battery: power scaled by
+ * [IntakeConfig.lowBatteryPowerScale]. Slow loops shed current reads ([Robot.shed]).
  */
 class Intake(
     hardwareMap: HardwareMap,
@@ -144,6 +150,7 @@ class Intake(
         amps = Double.NaN
         val m = motor ?: return
         if (!IntakeConfig.jamDetectionEnabled || currentBroken || forceManual || mode != IntakeMode.IN) return
+        if (Robot.shed.skipCurrent) return
         currentThrottle.periodSec = IntakeConfig.currentPeriodMs / 1000.0
         currentThrottle.phaseSec = IntakeConfig.currentPhaseMs / 1000.0
         if (!currentThrottle.ready(clock.seconds())) return
@@ -161,11 +168,14 @@ class Intake(
     override fun update() {
         val now = clock.seconds()
         fallbackSignal.update(currentBroken || forceManual)
-        val requested = when (mode) {
-            IntakeMode.STOP -> 0.0
-            IntakeMode.IN -> IntakeConfig.inPower
-            IntakeMode.OUT -> IntakeConfig.outPower
-        }
+        val requested = BatteryLoad.scale(
+            when (mode) {
+                IntakeMode.STOP -> 0.0
+                IntakeMode.IN -> IntakeConfig.inPower
+                IntakeMode.OUT -> IntakeConfig.outPower
+            },
+            Robot.battery.isLow, IntakeConfig.lowBatteryPowerScale,
+        )
         if (motor == null || disabled || !started) {
             power = 0.0
             return

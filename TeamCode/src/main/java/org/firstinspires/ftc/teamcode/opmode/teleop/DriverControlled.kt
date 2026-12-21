@@ -15,6 +15,7 @@ import org.firstinspires.ftc.teamcode.core.Robot
 import org.firstinspires.ftc.teamcode.feedback.Feedback
 import org.firstinspires.ftc.teamcode.feedback.FeedbackEvent
 import org.firstinspires.ftc.teamcode.feedback.IndicatorLights
+import org.firstinspires.ftc.teamcode.feedback.IndicatorPalette
 import org.firstinspires.ftc.teamcode.field.AimSolution
 import org.firstinspires.ftc.teamcode.field.AimSolver
 import org.firstinspires.ftc.teamcode.field.CellRole
@@ -97,7 +98,7 @@ abstract class DriverControlled : OpModeBase() {
         drive = Drive.createForTeleop(hardwareMap, fallback, (TeleopConfig.handoffMaxAgeSec * 1000).toLong())
         drive.setAlliance(alliance)
         Robot.follower = drive.follower
-        if (!drive.startedFromHandoff) Robot.warn("no auto pose: started at ${alliance.name} audience wall, press L3 at the LOADING ZONE")
+        if (!drive.startedFromHandoff) Robot.warn("no auto pose: started at ${alliance.name} audience wall, hold L3 at the LOADING ZONE")
 
         intake = Intake(hardwareMap)
         shooter = Shooter(hardwareMap)
@@ -115,7 +116,7 @@ abstract class DriverControlled : OpModeBase() {
 
         val light = Devices.optional(hardwareMap, Servo::class.java, HardwareNames.Lights.LED)
         Feedback.attach(gamepad1, light?.let { IndicatorLights.goBilda(it) }, gamepad2)
-        Feedback.setSteady(if (alliance == Alliance.RED) 0x400000 else 0x000040)
+        Feedback.setSteady(if (alliance == Alliance.RED) IndicatorPalette.ALLIANCE_RED_RGB else IndicatorPalette.ALLIANCE_BLUE_RGB)
     }
 
     override fun onStart() {
@@ -186,10 +187,12 @@ abstract class DriverControlled : OpModeBase() {
         } else {
             shooter.stopShot()
         }
-        feedWanted = c.feedRequested(aimValid, turret.atTarget)
+        val manualFeedAllowed = c.manualFeedAllowed(shooter.spinUpTimedOut, shooter.openLoop)
+        feedWanted = c.feedRequested(aimValid, turret.atTarget, manualFeedAllowed)
         if (feedWanted) feeder.open() else feeder.close()
-        // gamepad2 manual feed: open as soon as the wheel spins, unless the feeder is turned off.
-        feeder.forceManual = c.isForceManual(Override.FEEDER) || c.manualFeed
+        // gamepad2 manual feed (only after a spin-up timeout, with the shooter DEGRADED, or with the
+        // feeder override on): open as soon as the wheel spins, unless the feeder is turned off.
+        feeder.forceManual = c.isForceManual(Override.FEEDER) || (c.manualFeed && manualFeedAllowed)
 
         if (c.clearFaultsRequested) {
             shooter.clearFault()
@@ -208,7 +211,7 @@ abstract class DriverControlled : OpModeBase() {
 
         // "Ready" only when the gate will actually open, so the rumble never lies.
         Feedback.report(FeedbackEvent.SHOT_READY, controls.shooting && shooter.canFeed && feedWanted)
-        Feedback.report(FeedbackEvent.LOW_BATTERY, Robot.battery.isLow)
+        Feedback.report(FeedbackEvent.LOW_BATTERY, Robot.battery.isLow) // once per match (oncePerMatch)
         Feedback.matchTime(TeleopConfig.teleopLengthSec - (now - startSec))
 
         val visionWanted = Automation.enabled && !controls.isDisabled(Override.VISION)
@@ -254,7 +257,7 @@ abstract class DriverControlled : OpModeBase() {
     }
 
     private fun initTelemetry(t: Telemetry) {
-        t.addLine("${alliance.name} teleop  pose: ${if (drive.startedFromHandoff) "from auto" else "FALLBACK, press L3 at LOADING ZONE"}  hive: ${if (hiveRestored) "from auto" else "start state"}")
+        t.addLine("${alliance.name} teleop  pose: ${if (drive.startedFromHandoff) "from auto" else "FALLBACK, hold L3 at LOADING ZONE"}  hive: ${if (hiveRestored) "from auto" else "start state"}")
         for (line in CONTROL_HINT) t.addLine(line)
     }
 
@@ -265,7 +268,7 @@ abstract class DriverControlled : OpModeBase() {
             "${alliance.name} ${c.effectiveAimMode}" +
                 (if (c.slow) " SLOW" else "") +
                 (if (drive.robotCentric) " ROBOT-CENTRIC" else "") +
-                (if (drive.bypassing) " DIRECT DRIVE (R3 faces away to re-seed)" else "") +
+                (if (drive.bypassing) " DIRECT DRIVE (hold R3 facing away to re-seed)" else "") +
                 (if (Automation.disabled) "  !! AUTOMATION OFF" else ""),
         )
         val ready = if (shooter.canFeed) "READY" else if (c.wantsSpin) "spinning" else "idle"
@@ -290,7 +293,8 @@ abstract class DriverControlled : OpModeBase() {
             val g = s as? Guarded ?: continue
             if (g.health != Health.OK) parts.add("${s.javaClass.simpleName} ${g.health}")
         }
-        if (shooter.spinUpTimedOut) parts.add("spin-up timeout (gp2 R2 feeds)")
+        if (shooter.spinUpTimedOut) parts.add("spin-up timeout: gp2 R2 feeds")
+        else if (shooter.openLoop) parts.add("shooter open loop: gp2 R2 feeds")
         if (Robot.battery.isLow) parts.add("LOW BATT %.1f V".format(Robot.battery.volts))
         if (loopTimer.isSlow) parts.add("SLOW LOOP")
         if (Robot.warnings.isNotEmpty()) parts.add("${Robot.warnings.size} warn")
@@ -299,7 +303,7 @@ abstract class DriverControlled : OpModeBase() {
 
     private companion object {
         val CONTROL_HINT = arrayOf(
-            "L2 intake  L1 unjam  R2 hold SHOOT  R1 slow  R3 heading  L3 relocalize",
+            "L2 intake  L1 unjam  R2 hold SHOOT  R1 slow  hold R3 heading  hold L3 relocalize",
             "Square aim AIM/FIXED/MANUAL  Triangle arm  dpad L/R turret trim, U/D rpm trim",
             "gp2: L1+btn manual, R1+btn off, dpad U/D FAR/NEAR, Triangle hive, Share clear",
         )
