@@ -116,4 +116,14 @@ class AimSolverTest {
         val capDeg = Math.toDegrees(Math.atan2(lead.config.maxLeadIn, 56.2 - 20.6))
         assertTrue(huge.turretDeg <= capDeg + 1e-6)
     }
+
+    @Test
+    fun headingRangeDoesNotMatterPedro3NormalizesTo0To2Pi() {
+        // 2.1.2 poses carried Pinpoint headings in (-pi, pi]; 3.x Pose normalizes to [0, 2pi).
+        for (h in listOf(-1.0, -3.0, 0.4)) {
+            val a = solver.solve(59.26, 20.0, h, redUp, AimSolution()).turretDeg
+            val b = solver.solve(59.26, 20.0, h + 2 * PI, redUp, AimSolution()).turretDeg
+            assertEquals(a, b, 1e-9)
+        }
+    }
 }

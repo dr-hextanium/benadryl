@@ -88,8 +88,12 @@ object Constants {
     @JvmField var headingBrakeQuadratic = 0.006383
 
     // =============================================================== Foresight: controllers
-    /** Heading feedback kP (power per rad of projected heading error). Heading tuner step. PLACEHOLDER. */
-    @JvmField var headingP = 5.2587
+    /**
+     * Heading feedback kP (power per rad of projected heading error). Heading tuner step. PLACEHOLDER.
+     * Key `pedro.foresightHeadingP`, not 2.x's `pedro.headingP` (a heading PIDF P with another
+     * meaning), so an old tuning.json value is never loaded into Foresight.
+     */
+    @JvmField var foresightHeadingP = 5.2587
 
     /** Static heading kick in the turn direction. Keep at or near 0, or the robot creeps at the target. */
     @JvmField var headingStaticFF = 0.0
@@ -212,7 +216,7 @@ object Constants {
             "forwardBrakeLinear" to ::forwardBrakeLinear, "forwardBrakeQuadratic" to ::forwardBrakeQuadratic,
             "strafeBrakeLinear" to ::strafeBrakeLinear, "strafeBrakeQuadratic" to ::strafeBrakeQuadratic,
             "headingBrakeLinear" to ::headingBrakeLinear, "headingBrakeQuadratic" to ::headingBrakeQuadratic,
-            "headingP" to ::headingP, "headingStaticFF" to ::headingStaticFF,
+            "foresightHeadingP" to ::foresightHeadingP, "headingStaticFF" to ::headingStaticFF,
             "forwardTranslationalPrimaryP" to ::forwardTranslationalPrimaryP,
             "forwardTranslationalSecondaryP" to ::forwardTranslationalSecondaryP,
             "strafeTranslationalPrimaryP" to ::strafeTranslationalPrimaryP,
@@ -315,7 +319,7 @@ object Constants {
      */
     @JvmStatic
     fun applyTo(c: ForesightConfig) {
-        c.headingFeedback.set(Controller.proportional(headingP))
+        c.headingFeedback.set(Controller.proportional(foresightHeadingP))
         c.headingStaticFF.set(Controller.staticFeedforward(headingStaticFF))
         c.forwardTranslational.set(
             Controller.piecewise(Controller.proportional(forwardTranslationalSecondaryP))

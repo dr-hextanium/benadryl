@@ -28,7 +28,7 @@ import kotlin.math.min
  *
  * Saves to tuning.json, read at the next init: `pedro.maxForwardVelocity`, `pedro.maxStrafeVelocity`,
  * `pedro.naturalForwardDeceleration`, `pedro.naturalStrafeDeceleration`, `pedro.headingBrakeLinear`,
- * `pedro.headingBrakeQuadratic`, `pedro.headingP`, `pedro.forwardBrakeLinear`,
+ * `pedro.headingBrakeQuadratic`, `pedro.foresightHeadingP`, `pedro.forwardBrakeLinear`,
  * `pedro.forwardBrakeQuadratic`, `pedro.strafeBrakeLinear`, `pedro.strafeBrakeQuadratic`,
  * `pedro.forwardTranslationalPrimaryP`, `pedro.forwardTranslationalSecondaryP`,
  * `pedro.strafeTranslationalPrimaryP`, `pedro.strafeTranslationalSecondaryP`, `pedro.coastKV`,
@@ -136,7 +136,7 @@ class ForesightTuner(
             "pedro.naturalStrafeDeceleration" to strafeDeceleration,
             "pedro.headingBrakeLinear" to headingLinear,
             "pedro.headingBrakeQuadratic" to headingQuadratic,
-            "pedro.headingP" to heading,
+            "pedro.foresightHeadingP" to heading,
             "pedro.forwardBrakeLinear" to forwardLinear,
             "pedro.forwardBrakeQuadratic" to forwardQuadratic,
             "pedro.strafeBrakeLinear" to strafeLinear,

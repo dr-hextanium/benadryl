@@ -564,7 +564,7 @@ What 3.x dropped and where biobuzz covers it:
 - Voltage compensation: not re-implemented; it was off in 2.1.2. Foresight values are fit at tuning-time voltage, so tune and play on charged batteries.
 - Separate read and drive: 3.x `Follower.update()` reads the Pinpoint and writes the wheels in one call. `LatchedLocalizer` lets `core/Robot` read in its read phase and call `follower.update()` at the end of its write phase, so Drive's watchdog and fallback act before Pedro drives on a pose.
 
-Kept hyper-optimizations: end constraints (velocity 2.0 in/s, translational 0.5 in, heading 0.03 rad, tValue 0.97 as `parametricTConstraint` 0.03), motor cache threshold 0.005 (`powerThreshold`), narrowed Pinpoint bulk read, one follower update per loop, fresh config objects per OpMode. Hold-point scalings 0.6/0.35 now apply only to `hold(pose, true)`; the end-of-path hold is full strength.
+Kept hyper-optimizations: end constraints (velocity 2.0 in/s, translational 0.5 in, heading 0.03 rad, tValue 0.97 as `parametricTConstraint` 0.03), motor cache threshold 0.005 (`powerThreshold`), narrowed Pinpoint bulk read, one follower update per loop, fresh config objects per OpMode. Hold-point scalings 0.6/0.5 now apply only to `hold(pose, true)`; the end-of-path hold is full strength.
 
 Safety: until AutoTune's Foresight procedure has saved (`pedro.foresightTuned`), every auto path is capped at `untunedMaxPathSpeed` (0.5) of top speed, because the Foresight numbers are the docs' example robot.
 
