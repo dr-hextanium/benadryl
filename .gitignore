@@ -85,3 +85,6 @@ HANDOFF.md
 .foreman/handoffs/
 .foreman-handoff.md
 docs/handoffs/
+
+# Agent worktrees
+.claude/worktrees/

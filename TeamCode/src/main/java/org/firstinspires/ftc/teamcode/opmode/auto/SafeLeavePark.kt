@@ -116,7 +116,7 @@ class SafeLeavePark : LinearOpMode() {
             val follower = PedroPathFollower(f) { drive.poseValid }
             val planner = AutoPlanner(alliance)
             val leave = TimedStep(
-                "Leave", { AutoTiming.leaveTimeoutSec },
+                "Leave", { StepTimes.leaveTimeoutSec },
                 listOf(
                     DriveTo(
                         "Leave", follower, planner, { AutoTargets.leave(alliance, position) },
@@ -128,7 +128,7 @@ class SafeLeavePark : LinearOpMode() {
             val park = TimedStep(
                 "Park",
                 {
-                    minOf(AutoTiming.parkTimeoutSec, StepTimes.autoLengthSec - matchClock.seconds() - AutoTiming.parkEndMarginSec)
+                    minOf(StepTimes.parkTimeoutSec, StepTimes.autoLengthSec - matchClock.seconds() - AutoTiming.parkEndMarginSec)
                 },
                 listOf(
                     DriveTo(

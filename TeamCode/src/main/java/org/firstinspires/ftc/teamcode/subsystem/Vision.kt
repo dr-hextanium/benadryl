@@ -1,9 +1,7 @@
 package org.firstinspires.ftc.teamcode.subsystem
 
 import com.bylazar.configurables.annotations.Configurable
-import com.pedropathing.ftc.FTCCoordinates
-import com.pedropathing.geometry.PedroCoordinates
-import com.pedropathing.geometry.Pose
+import com.pedropathing.math.Pose
 import com.qualcomm.hardware.limelightvision.LLResult
 import com.qualcomm.hardware.limelightvision.Limelight3A
 import com.qualcomm.robotcore.hardware.HardwareMap
@@ -16,6 +14,7 @@ import org.firstinspires.ftc.teamcode.core.Devices
 import org.firstinspires.ftc.teamcode.core.HardwareNames
 import org.firstinspires.ftc.teamcode.core.ISubsystem
 import org.firstinspires.ftc.teamcode.core.Tunables
+import org.firstinspires.ftc.teamcode.field.FtcFieldFrame
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -130,7 +129,7 @@ class Vision(
 
     var hasPose: Boolean = false
         private set
-    var botpose: Pose = Pose()
+    var botpose: Pose = Pose.zero()
         private set
     var tagCount: Int = 0
         private set
@@ -167,7 +166,7 @@ class Vision(
         if ((clock.seconds() - lastRelocalizeSec) * 1000.0 < VisionConfig.relocalizeCooldownMs) return false
         return VisionGate.accept(
             hasPose, tagCount, latencyMs, stalenessMs, speedInPerSec, Math.toDegrees(turnRadPerSec),
-            hypot(botpose.x - odometry.x, botpose.y - odometry.y),
+            hypot(botpose.x() - odometry.x(), botpose.y() - odometry.y()),
             VisionConfig.minTags, VisionConfig.maxLatencyMs, VisionConfig.maxStalenessMs,
             VisionConfig.maxSpeedInPerSec, VisionConfig.maxTurnDegPerSec, VisionConfig.maxCorrectionIn,
         )
@@ -259,7 +258,7 @@ class Vision(
     override fun telemetry(telemetry: Telemetry) {
         telemetry.addData(
             "Vision", "%s pose %b tags %d lat %.0f ms (%.1f, %.1f)",
-            health, hasPose, tagCount, latencyMs, botpose.x, botpose.y,
+            health, hasPose, tagCount, latencyMs, botpose.x(), botpose.y(),
         )
     }
 
@@ -289,9 +288,12 @@ class Vision(
         if (!(pos.x.isFinite() && pos.y.isFinite() && yaw.isFinite())) return null
         // An all-zero botpose is the Limelight's "no solution".
         if (pos.x == 0.0 && pos.y == 0.0) return null
-        return Pose(pos.x, pos.y, yaw, FTCCoordinates.INSTANCE).getAsCoordinateSystem(PedroCoordinates.INSTANCE)
+        return Pose(
+            FtcFieldFrame.toPedroX(pos.x, pos.y),
+            FtcFieldFrame.toPedroY(pos.x, pos.y),
+            FtcFieldFrame.toPedroHeading(yaw),
+        )
     }
 
-    private fun ftcHeading(pedroHeadingRad: Double): Double =
-        Pose(72.0, 72.0, pedroHeadingRad, PedroCoordinates.INSTANCE).getAsCoordinateSystem(FTCCoordinates.INSTANCE).heading
+    private fun ftcHeading(pedroHeadingRad: Double): Double = FtcFieldFrame.pedroToFtcHeading(pedroHeadingRad)
 }

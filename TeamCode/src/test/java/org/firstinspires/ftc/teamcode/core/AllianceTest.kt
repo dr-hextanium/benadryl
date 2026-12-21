@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode.core
 
-import com.pedropathing.geometry.Pose
+import com.pedropathing.math.Pose
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -20,9 +20,9 @@ class AllianceTest {
     fun otherAllianceRotatesAboutFieldCenter() {
         val other = Alliance.AUTHORED.opposite
         val m = other.pose(Pose(10.0, 20.0, 0.0))
-        assertEquals(Field.SIZE_IN - 10.0, m.x, 1e-9)
-        assertEquals(Field.SIZE_IN - 20.0, m.y, 1e-9)
-        assertEquals(PI, m.heading, 1e-9)
+        assertEquals(Field.SIZE_IN - 10.0, m.x(), 1e-9)
+        assertEquals(Field.SIZE_IN - 20.0, m.y(), 1e-9)
+        assertEquals(PI, m.heading(), 1e-9)
         assertEquals(3 * PI / 2, other.heading(PI / 2), 1e-9) // facing +y becomes facing -y
         assertEquals(Field.SIZE_IN - 20.0, other.y(20.0), 1e-9)
     }

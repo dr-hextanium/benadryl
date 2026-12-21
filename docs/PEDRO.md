@@ -5,6 +5,8 @@ Sources are cloned in `/Users/hextanium/dev/ref/pedro/`. Do not read this as "Pe
 
 ## 0. Read this first: version fork
 
+> **SUPERSEDED by section 8 (2026-12-21).** Biobuzz migrated to Pedro 3.0.2 on branch `pedro-3`. The "stay on 2.1.2" recommendation and the "about 20 open 3.x issues" count below are out of date; sections 2 to 6 now describe the 2.1.2 baseline (tag `pedro-2.1.2-baseline`) for reference and fallback only. Current setup: section 8.7.
+
 | Line | Latest release | Artifacts | API style | Status |
 |---|---|---|---|---|
 | Pedro 2.x | v2.1.2 (2026-05-07) | `ftc`, `core`, `telemetry` | `FollowerConstants` / `MecanumConstants` / `PinpointConstants` / `PathConstraints` / `PredictiveBrakingCoefficients` | Team code (`jimmy-2`) is on this. No further 2.x releases since May. |
@@ -186,6 +188,8 @@ Rank by expected gain for this team (predictive braking, separate single-segment
 - Telemetry 1.0.1 exists only in source (`Telemetry/gradle.properties`), not on Central.
 
 ### 5.2 Version-specific bugs (open issues on `Pedro-Pathing/PedroPathing`, checked 2026-12-21)
+> **SUPERSEDED by section 8.3** for the 3.x list (20 of 21 issues since 3.0.0 are closed; status per issue and the 3.0.2-only workarounds are there). The 2.1.x items below apply only to the 2.1.2 baseline.
+
 2.1.x:
 - #160: `follower.getPose()` returns (0,0,0) at the end of an OpMode in 2.1.x. Persist the pose yourself before stopping (e.g. in a `Globals` object) rather than reading it after stop.
 - #155: `PoseTracker.setStartingPose` does not set the current pose; a first action of `turn()` heads toward (0,0). Call `follower.update()` once after `setStartingPose` (the team already does, `jimmy/hardware/Robot.kt:159-161`).
@@ -546,3 +550,21 @@ Notes: `Controller.piecewise(...).put(threshold, controller)` is used as in the 
 - #206/#209 (hold clamp) and the main-only fixes (#199, #207, #210, #211) arrive in an unknown release; do not pin to a snapshot.
 - Run the Panels smoke test (8.4) on the robot the first day `tuning` or Sloth is added.
 - Unverified: all [inference] items, absolute accuracy, and Discord reports.
+
+### 8.7 As migrated in biobuzz (branch `pedro-3`, 2026-12-21)
+
+Build: `core:3.0.2`, `revhub:3.0.2`, `tuning:1.0.3` (option A, AutoTune in the competition build; `ftc` and `telemetry` removed). Pedro calls live in `pedroPathing/Constants.kt`, `pedroPathing/LatchedLocalizer.kt`, `pedroPathing/Tuning.kt` + `pedroPathing/tuning/`, `auto/PathFactory.kt`, `subsystem/Drive.kt`; other files only use `com.pedropathing.math.Pose`.
+
+What 3.x dropped and where biobuzz covers it:
+- Stuck detection, path callbacks: already team code before the migration (`auto/AutoGuards.kt` ProgressWatch, `auto/AutoCommands.kt` DriveTo with per-step deadlines from `auto/builder` StepTimes). No Pedro callback was used.
+- `isLocalizationNAN`: `PoseGuard.isPlausible` (finite and not the exact origin) in `PedroPathFollower.poseValid`, plus Drive's watchdog.
+- `setMaxPower` / `followPath(chain, maxPower)`: `PedroPathFollower.follow` applies `maxPathSpeed.at(x)` to the path. Semantics changed from a wheel-power cap to a fraction of top speed (braking keeps full authority).
+- Field-centric `setTeleOpDrive(f, s, t, robotCentric, offset)`: `subsystem/DriveLogic.kt` TeleopFrame reproduces the 2.1.2 rotation (by offset minus heading) and feeds `follower.manual(...)`. Do not use `ManualDrive.fieldCentric` (rotates by minus heading plus offset) or `ManualDrive.headingLock` (#199).
+- `FTCCoordinates`: `field/Geometry.kt` FtcFieldFrame. FTC to Pedro is unchanged from 2.1.2; the inverse is now exact (2.1.2's `convertFromPedro` was 180 deg off, which only affected the MT2 yaw seed, off by default).
+- Voltage compensation: not re-implemented; it was off in 2.1.2. Foresight values are fit at tuning-time voltage, so tune and play on charged batteries.
+- Separate read and drive: 3.x `Follower.update()` reads the Pinpoint and writes the wheels in one call. `LatchedLocalizer` lets `core/Robot` read in its read phase and call `follower.update()` at the end of its write phase, so Drive's watchdog and fallback act before Pedro drives on a pose.
+
+Kept hyper-optimizations: end constraints (velocity 2.0 in/s, translational 0.5 in, heading 0.03 rad, tValue 0.97 as `parametricTConstraint` 0.03), motor cache threshold 0.005 (`powerThreshold`), narrowed Pinpoint bulk read, one follower update per loop, fresh config objects per OpMode. Hold-point scalings 0.6/0.5 now apply only to `hold(pose, true)`; the end-of-path hold is full strength.
+
+Safety: until AutoTune's Foresight procedure has saved (`pedro.foresightTuned`), every auto path is capped at `untunedMaxPathSpeed` (0.5) of top speed, because the Foresight numbers are the docs' example robot.
+

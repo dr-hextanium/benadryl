@@ -1,7 +1,7 @@
 package org.firstinspires.ftc.teamcode.command.drive
 
 import com.arcrobotics.ftclib.command.CommandBase
-import com.pedropathing.geometry.Pose
+import com.pedropathing.math.Pose
 import org.firstinspires.ftc.teamcode.subsystem.Drive
 
 /**

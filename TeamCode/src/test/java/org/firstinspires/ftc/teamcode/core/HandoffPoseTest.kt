@@ -1,6 +1,6 @@
 package org.firstinspires.ftc.teamcode.core
 
-import com.pedropathing.geometry.Pose
+import com.pedropathing.math.Pose
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,8 +32,8 @@ class HandoffPoseTest {
     fun savedPoseRestoresFromMemory() {
         assertTrue(Globals.saveHandoffPose(Pose(30.0, 40.0, 1.0), nowMs = 1_000L))
         val p = Globals.restoreHandoffPose(maxAgeMs = 60_000L, nowMs = 2_000L)!!
-        assertEquals(30.0, p.x, 0.0)
-        assertEquals(1.0, p.heading, 1e-12)
+        assertEquals(30.0, p.x(), 0.0)
+        assertEquals(1.0, p.heading(), 1e-12)
     }
 
     @Test
@@ -41,7 +41,7 @@ class HandoffPoseTest {
         Globals.saveHandoffPose(Pose(30.0, 40.0, 1.0), nowMs = 1_000L)
         Globals.forgetInMemory()
         val p = Globals.restoreHandoffPose(maxAgeMs = 60_000L, nowMs = 5_000L)!!
-        assertEquals(40.0, p.y, 0.0)
+        assertEquals(40.0, p.y(), 0.0)
         assertEquals(1_000L, Globals.handoff!!.timeMs)
     }
 
@@ -52,7 +52,7 @@ class HandoffPoseTest {
         assertFalse(Globals.saveHandoffPose(Pose(Double.NaN, 1.0, 0.0), nowMs = 2_000L))
         assertFalse(Globals.saveHandoffPose(Pose(500.0, 10.0, 0.0), nowMs = 2_000L))
         Globals.forgetInMemory()
-        assertEquals(30.0, Globals.restoreHandoffPose(60_000L, nowMs = 3_000L)!!.x, 0.0)
+        assertEquals(30.0, Globals.restoreHandoffPose(60_000L, nowMs = 3_000L)!!.x(), 0.0)
     }
 
     @Test

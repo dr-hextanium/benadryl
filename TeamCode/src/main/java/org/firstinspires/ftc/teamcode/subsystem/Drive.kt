@@ -1,8 +1,10 @@
 package org.firstinspires.ftc.teamcode.subsystem
 
 import com.bylazar.configurables.annotations.Configurable
+import com.pedropathing.drivetrain.DrivePowers
 import com.pedropathing.follower.Follower
-import com.pedropathing.geometry.Pose
+import com.pedropathing.math.Pose
+import com.pedropathing.revhub.drivetrains.Mecanum
 import com.qualcomm.robotcore.hardware.HardwareMap
 import com.qualcomm.robotcore.util.RobotLog
 import org.firstinspires.ftc.robotcore.external.Telemetry
@@ -66,9 +68,12 @@ object DriveConfig {
  * Teleop drive on the Pedro [Follower]: field-centric with a heading offset, slow mode, heading
  * lock and relocalization.
  *
- * The follower is owned here but ticked by [org.firstinspires.ftc.teamcode.core.Robot.read]
- * (exactly one `follower.update()` per loop, LESSONS 7): the OpMode must set
- * `Robot.follower = drive.follower`. [write] only hands Pedro the teleop vector.
+ * The follower is owned here but ticked by [org.firstinspires.ftc.teamcode.core.Robot] (exactly one
+ * `follower.update()` per loop, LESSONS 7): the OpMode must set `Robot.follower = drive.follower`.
+ * Robot reads the Pinpoint in its read phase and runs `follower.update()` (which drives the wheels)
+ * at the END of its write phase, after this subsystem's [write]. So the pose is validated here
+ * BEFORE Pedro drives on it, and the fallback's hardware actions (stop, pose seed, direct engage)
+ * happen in [write], never in [read].
  *
  * Pedro types stay inside this class: OpModes read [x], [y], [headingRad] and relocalize with
  * plain numbers or a [FieldPose].
@@ -81,7 +86,7 @@ object DriveConfig {
  * - Position NaN or teleporting ([PoseWatchdog]): [poseValid] false until it settles; turret
  *   AIM should read [poseValid]. Driving is unaffected.
  * - Pose unusable (NaN, off-field) or heading untrusted (teleport latch), in teleop: [DriveFallback]
- *   breaks Pedro following for one zeroed loop, then drives the wheels itself ([DirectMecanum],
+ *   stops the follower for one zeroed loop (the same loop the bad pose is read), then drives the wheels itself ([DirectMecanum],
  *   robot-centric, no heading needed) until the pose is usable and the heading trusted for
  *   [DriveConfig.resumeLoops] loops, then hands back to Pedro field-centric. FALLBACK_ENGAGED once.
  *   A sensor dropout (non-finite pose) clears the heading latch by itself once the pose is finite
@@ -106,6 +111,8 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
     private var lastFiniteHeading = Double.NaN
     private var lastFiniteX = Double.NaN
     private var lastFiniteY = Double.NaN
+    private var pendingAction = DriveFallback.Action.NONE
+    private val teleopOut = DoubleArray(3)
 
     private var started = false
     private var inForward = 0.0
@@ -121,7 +128,7 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
         private set
 
     // Latched follower state
-    var pose: Pose = Pose()
+    var pose: Pose = Pose.zero()
         private set
     var speedInPerSec: Double = 0.0
         private set
@@ -196,8 +203,8 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
             }
             return
         }
-        if (!pose.heading.isFinite()) return
-        headingOffsetRad = pose.heading
+        if (!pose.heading().isFinite()) return
+        headingOffsetRad = pose.heading()
         watchdog.clearHeadingLoss()
     }
 
@@ -215,7 +222,7 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
     /** Snap localization to a known pose (Pose is immutable; this replaces it). */
     fun relocalize(to: Pose) {
         val f = follower ?: return
-        if (!(to.x.isFinite() && to.y.isFinite() && to.heading.isFinite())) return
+        if (!(to.x().isFinite() && to.y().isFinite() && to.heading().isFinite())) return
         watchdog.expectJump()
         watchdog.clearHeadingLoss()
         f.setPose(to)
@@ -235,7 +242,7 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
         started = true
         teleop = true
         val f = follower
-        if (f != null) f.startTeleopDrive(DriveConfig.brakeInTeleop) else direct?.engage()
+        if (f != null) startManual(f) else direct?.engage()
     }
 
     override fun reset() {
@@ -256,20 +263,21 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
         fallback.reset()
         lossFromSensor = false
         lastFiniteHeading = Double.NaN
+        pendingAction = DriveFallback.Action.NONE
     }
 
     override fun read() {
         val f = follower ?: return
-        // The follower was already updated this loop by Robot.read(); these are field reads.
-        pose = f.pose
-        speedInPerSec = f.velocity.magnitude
-        angularVelRadPerSec = f.angularVelocity
-        val v = f.velocity
-        velX = v.xComponent
-        velY = v.yComponent
-        x = pose.x
-        y = pose.y
-        headingRad = pose.heading
+        // Robot.read() refreshed the localizer this loop; Pedro has not driven on this pose yet.
+        pose = f.pose()
+        val v = f.velocity()
+        speedInPerSec = v.linSpeed()
+        angularVelRadPerSec = v.omega
+        velX = v.vx
+        velY = v.vy
+        x = pose.x()
+        y = pose.y()
+        headingRad = pose.heading()
         if (x.isFinite() && y.isFinite()) {
             lastFiniteX = x
             lastFiniteY = y
@@ -283,8 +291,8 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
         limits.headingJumpRad = Math.toRadians(DriveConfig.maxHeadingJumpDeg)
         limits.maxTurnRadPerSec = Math.toRadians(DriveConfig.maxTurnDegPerSec)
         limits.recoverLoops = DriveConfig.poseRecoverLoops
-        watchdog.update(pose.x, pose.y, pose.heading, dt, limits)
-        if (teleop) guardPose(f)
+        watchdog.update(x, y, headingRad, dt, limits)
+        if (teleop) guardPose()
     }
 
     override fun update() {
@@ -307,15 +315,17 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
             return
         }
         outTurn = headingLock.turn(
-            pose.heading, angularVelRadPerSec, inTurn * DriveConfig.turnScale * scale,
+            headingRad, angularVelRadPerSec, inTurn * DriveConfig.turnScale * scale,
             DriveConfig.headingKP, DriveConfig.headingKD, DriveConfig.headingMaxTurn, DriveConfig.stickOverride,
         )
     }
 
     override fun write() {
+        val f0 = follower
+        if (f0 != null) applyFallbackAction(f0)
         if (!started || !teleop) return
         when (fallbackMode) {
-            DriveFallback.Mode.ZEROED -> return // Pedro's breakFollowing already wrote 0
+            DriveFallback.Mode.ZEROED -> return // follower stopped: Robot's follower.update() writes 0
             DriveFallback.Mode.DIRECT -> {
                 direct?.drive(outForward, outStrafe, outTurn)
                 return
@@ -324,30 +334,48 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
         }
         val f = follower ?: return
         if (!(outForward.isFinite() && outStrafe.isFinite() && outTurn.isFinite())) return
-        // Pedro: robotCentric=false treats (forward, strafe) as field frame, then rotates by the offset.
-        f.setTeleOpDrive(outForward, outStrafe, outTurn, robotCentric, if (robotCentric) 0.0 else headingOffsetRad)
+        // 2.x setTeleOpDrive semantics: field-centric treats (forward, strafe) as a field vector
+        // rotated by the offset; robot-centric uses no offset.
+        TeleopFrame.toRobot(
+            outForward, outStrafe, outTurn, robotCentric, headingRad,
+            if (robotCentric) 0.0 else headingOffsetRad, teleopOut,
+        )
+        f.manual(DrivePowers(teleopOut[TeleopFrame.FORWARD], teleopOut[TeleopFrame.STRAFE], teleopOut[TeleopFrame.TURN]))
     }
 
     override fun telemetry(telemetry: Telemetry) {
         telemetry.addData(
             "Drive", "%s (%.1f, %.1f, %.0f deg) %s%s%s",
-            health, pose.x, pose.y, Math.toDegrees(pose.heading),
+            health, x, y, Math.toDegrees(headingRad),
             if (robotCentric) "ROBOT-CENTRIC " else "", if (slowMode) "SLOW " else "",
             if (headingLock.engaged) "LOCK" else "",
         )
     }
 
-    /** See [DriveFallback]. Runs in read, after the watchdog, so a bad pose never reaches Pedro's write. */
-    private fun guardPose(f: Follower) {
+    /**
+     * See [DriveFallback]. Runs in [read], after the watchdog and before Robot's follower.update():
+     * it only DECIDES. The hardware action runs in [write] ([applyFallbackAction]), still before
+     * Pedro drives, so a bad pose never reaches the wheels through Pedro.
+     */
+    private fun guardPose() {
         val usable = x.isFinite() && y.isFinite() && headingRad.isFinite() && Globals.isPlausible(pose)
         // A sensor dropout says nothing about a heading jump: once the pose is back, trust it again.
         if (lossFromSensor && usable && fallback.bypassing) watchdog.clearHeadingLoss()
         fallback.resumeLoops = DriveConfig.resumeLoops
-        when (fallback.update(usable, watchdog.headingValid)) {
+        val action = fallback.update(usable, watchdog.headingValid)
+        if (action == DriveFallback.Action.ENTER) {
+            headingLock.release()
+            lossFromSensor = !usable
+        }
+        if (action != DriveFallback.Action.NONE) pendingAction = action
+    }
+
+    private fun applyFallbackAction(f: Follower) {
+        val action = pendingAction
+        pendingAction = DriveFallback.Action.NONE
+        when (action) {
             DriveFallback.Action.ENTER -> {
-                f.breakFollowing()
-                headingLock.release()
-                lossFromSensor = !usable
+                f.stop()
                 // A NaN Pinpoint heading may recover from a seed; one write per loss event.
                 if (!headingRad.isFinite() && lastFiniteHeading.isFinite() && lastFiniteX.isFinite() && lastFiniteY.isFinite()) {
                     watchdog.expectJump()
@@ -358,10 +386,16 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
             DriveFallback.Action.RESUME -> {
                 direct?.stop()
                 lossFromSensor = false
-                f.startTeleopDrive(DriveConfig.brakeInTeleop)
+                startManual(f)
             }
             DriveFallback.Action.NONE -> {}
         }
+    }
+
+    /** Pedro manual (teleop) mode at zero power; BRAKE per [DriveConfig.brakeInTeleop] (read live by Mecanum). */
+    private fun startManual(f: Follower) {
+        (f.drivetrain as? Mecanum)?.config?.manualBrakeMode?.set(DriveConfig.brakeInTeleop)
+        f.manual(DrivePowers.zero())
     }
 
     private fun sanitize(v: Double): Double = if (v.isFinite()) v.coerceIn(-1.0, 1.0) else 0.0
@@ -370,7 +404,7 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
         /** Build from pedroPathing/Constants; a construction failure yields an ABSENT drive. */
         fun create(hardwareMap: HardwareMap, startPose: Pose? = null): Drive {
             val follower = try {
-                Constants.createFollower(hardwareMap).also { f -> startPose?.let { f.setStartingPose(it) } }
+                Constants.createFollower(hardwareMap).also { f -> startPose?.let { f.setPose(it) } }
             } catch (e: Exception) {
                 RobotLog.ee("Drive", e, "follower construction failed; drive disabled")
                 null

@@ -1,7 +1,10 @@
 package org.firstinspires.ftc.teamcode.auto.builder
 
+import com.bylazar.configurables.annotations.Configurable
+
 /**
- * Pure model for the driver-station auto builder. No SDK imports, so it runs in JVM unit tests.
+ * Pure model for the driver-station auto builder. No SDK imports (only the Panels annotation), so
+ * it runs in JVM unit tests.
  *
  * The plan is alliance-agnostic: the alliance ([org.firstinspires.ftc.teamcode.core.Alliance]) is
  * chosen in the menu and applied by the step runner (180 degree rotation), never baked into the steps.
@@ -70,17 +73,52 @@ sealed class AutoStep {
     }
 }
 
-/** Seconds each step is expected to take. Tune from match video; all estimates live here. */
+/**
+ * Step durations, in seconds. Two numbers per step, and both live here:
+ * - [estimate]: the EXPECTED duration, summed for the builder's time budget. Tune from match video.
+ *   It is never larger than the step's deadline, because the runner cuts the step there.
+ * - [worstCase]: the step's real deadline, exactly what auto/PedroStepRunner hands its TimedStep.
+ *   The runner reads the timeout fields below, so the builder and the runner cannot drift apart.
+ *
+ * The timeout fields keep their tuning.json keys `autoTiming.<name>` (registered by AutoTiming).
+ */
+@Configurable
 object StepTimes {
     @JvmField var autoLengthSec = 30.0
     @JvmField var parkReserveSec = 4.0
+
+    // Expected durations (budget).
     @JvmField var leaveSec = 2.5
     @JvmField var scorePreloadSec = 3.5
     @JvmField var collectSec = 5.0
     @JvmField var tipHiveSec = 4.0
     @JvmField var parkSec = 3.0
 
-    fun estimate(step: AutoStep): Double = when (step) {
+    // Deadlines (worst case). A step that runs out is cut and the plan moves on.
+    @JvmField var leaveTimeoutSec = 3.5
+    @JvmField var shootDriveTimeoutSec = 4.0
+    @JvmField var shootFeedTimeoutSec = 3.5
+    /** After the last shot, wait up to this long for HiveTracker to confirm the TIP. */
+    @JvmField var tipConfirmSec = 1.5
+    @JvmField var collectTimeoutSec = 6.0
+    @JvmField var parkTimeoutSec = 6.0
+
+    /** Deadline of a shooting step: drive, feed, then wait for the TIP. */
+    val shootTimeoutSec: Double get() = shootDriveTimeoutSec + shootFeedTimeoutSec + tipConfirmSec
+
+    /** The deadline the runner gives [step]. Park is further capped by the match clock at run time. */
+    fun worstCase(step: AutoStep): Double = when (step) {
+        is AutoStep.Wait -> step.sec
+        AutoStep.Leave -> leaveTimeoutSec
+        is AutoStep.ScorePreload, is AutoStep.TipHive -> shootTimeoutSec
+        is AutoStep.Collect -> collectTimeoutSec
+        AutoStep.Park -> parkTimeoutSec
+    }
+
+    /** Expected duration of [step], never more than its deadline. */
+    fun estimate(step: AutoStep): Double = minOf(expected(step), worstCase(step))
+
+    private fun expected(step: AutoStep): Double = when (step) {
         is AutoStep.Wait -> step.sec
         AutoStep.Leave -> leaveSec
         is AutoStep.ScorePreload -> scorePreloadSec
@@ -100,6 +138,9 @@ data class AutoConfig(
 
     fun estimatedSec(): Double = startDelaySec + steps.sumOf { StepTimes.estimate(it) }
 
+    /** Every step running to its deadline. */
+    fun worstCaseSec(): Double = startDelaySec + steps.sumOf { StepTimes.worstCase(it) }
+
     companion object {
         const val MAX_START_DELAY_SEC = 20.0
         const val DELAY_STEP_SEC = 0.5
@@ -114,6 +155,7 @@ data class PlanReport(
     val totalSec: Double,
     val budgetSec: Double,
     val warnings: List<PlanWarning>,
+    val worstCaseSec: Double = totalSec,
 ) {
     val overBudget: Boolean get() = totalSec > budgetSec
     val hasErrors: Boolean get() = warnings.any { it.severity == Severity.ERROR }
@@ -133,6 +175,13 @@ object PlanValidator {
             warnings += PlanWarning(
                 Severity.ERROR,
                 "Over budget: ${formatSec(total)} of ${formatSec(budget)}",
+            )
+        }
+        val worstCase = config.worstCaseSec()
+        if (total <= budget && worstCase > budget) {
+            warnings += PlanWarning(
+                Severity.WARN,
+                "Worst case ${formatSec(worstCase)} is over ${formatSec(budget)}, late steps may be cut",
             )
         }
         if (steps.isNotEmpty() && steps.none { it.leavesStart }) {
@@ -186,7 +235,7 @@ object PlanValidator {
             }
         }
 
-        return PlanReport(total, budget, warnings)
+        return PlanReport(total, budget, warnings, worstCase)
     }
 }
 

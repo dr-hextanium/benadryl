@@ -42,8 +42,12 @@ dependencies {
     implementation project(':FtcRobotController')
 
     implementation 'org.ftclib.ftclib:core:2.1.1'
-    implementation 'com.pedropathing:ftc:2.1.2'
-    implementation 'com.pedropathing:telemetry:1.0.0'
+    // Pedro Pathing 3.0.2 (docs/PEDRO.md section 8). core + revhub are the follower; tuning is the
+    // AutoTune web UI (http://192.168.43.1:10158) that pedroPathing/Tuning.kt registers procedures in.
+    // tuning:1.0.3 asks for revhub 3.0.1; Gradle resolves it to 3.0.2.
+    implementation 'com.pedropathing:core:3.0.2'
+    implementation 'com.pedropathing:revhub:3.0.2'
+    implementation 'com.pedropathing:tuning:1.0.3'
     implementation 'com.bylazar:fullpanels:1.0.21'
 
     // JVM unit tests (./gradlew :TeamCode:testDebugUnitTest). JUnit 4 only, hardware faked by hand.

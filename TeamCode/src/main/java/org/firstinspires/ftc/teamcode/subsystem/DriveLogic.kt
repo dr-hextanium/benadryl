@@ -145,6 +145,51 @@ class PoseWatchdog {
  * scaled down together so no wheel exceeds 1 and the direction of travel is kept. Non-finite
  * inputs count as 0.
  */
+/**
+ * Teleop stick vector to robot-frame drive powers, with Pedro 2.1.2 `setTeleOpDrive` semantics
+ * (3.x `Follower.manual` only takes robot-frame powers, and 3.x `ManualDrive.fieldCentric` rotates
+ * the other way around the offset). Each input clamped to [-1, 1], the (forward, strafe) magnitude
+ * to 1. Field-centric: the stick is a field vector rotated by [offsetRad] ("stick forward faces
+ * the offset heading"), then into the robot frame by -heading. Robot-centric: rotated by
+ * [offsetRad] only (callers pass 0). A non-finite field-centric heading gives zero translation.
+ */
+object TeleopFrame {
+    const val FORWARD = 0
+    const val STRAFE = 1
+    const val TURN = 2
+
+    fun toRobot(
+        forward: Double,
+        strafe: Double,
+        turn: Double,
+        robotCentric: Boolean,
+        headingRad: Double,
+        offsetRad: Double,
+        out: DoubleArray,
+    ): DoubleArray {
+        var f = clampUnit(forward)
+        var s = clampUnit(strafe)
+        val mag = hypot(f, s)
+        if (mag > 1.0) {
+            f /= mag
+            s /= mag
+        }
+        val angle = if (robotCentric) offsetRad else offsetRad - headingRad
+        if (!angle.isFinite()) {
+            f = 0.0
+            s = 0.0
+        }
+        val c = if (angle.isFinite()) kotlin.math.cos(angle) else 1.0
+        val sn = if (angle.isFinite()) kotlin.math.sin(angle) else 0.0
+        out[FORWARD] = f * c - s * sn
+        out[STRAFE] = f * sn + s * c
+        out[TURN] = clampUnit(turn)
+        return out
+    }
+
+    private fun clampUnit(v: Double): Double = if (v.isFinite()) v.coerceIn(-1.0, 1.0) else 0.0
+}
+
 object MecanumMix {
     const val FL = 0
     const val BL = 1
@@ -169,12 +214,13 @@ object MecanumMix {
 /**
  * Who drives the wheels in teleop. Pedro rotates the teleop vector by the pose heading in both
  * field- and robot-centric modes and its mecanum solver rotates by it again, so a NaN heading
- * makes every wheel power NaN. Pedro 2.1.2 `Mecanum.runDrive` then skips the write (its cache
- * compare is false for NaN), so the wheels would keep LAST loop's power: a runaway. Robot-centric
+ * makes every wheel power NaN. Pedro's motor cache then skips the write (2.1.2: its compare is
+ * false for NaN; 3.x CachedMotor returns early on NaN), so the wheels would keep LAST loop's power:
+ * a runaway. Robot-centric
  * driving needs no heading at all, so the drive never stops for a bad pose:
  *
  * - [Mode.FOLLOWER]: normal Pedro teleop. Pose unusable (non-finite or off-field) or heading
- *   untrusted (watchdog latch) -> [Action.ENTER]: break following (Pedro writes 0 to every wheel).
+ *   untrusted (watchdog latch) -> [Action.ENTER]: stop the follower (Pedro writes 0 to every wheel).
  * - [Mode.ZEROED]: exactly one loop with the wheels at 0, then [Action.GO_DIRECT].
  * - [Mode.DIRECT]: wheels driven by [MecanumMix] through our own motor handles, follower bypassed.
  *   After [resumeLoops] consecutive loops with a usable pose and trusted heading ->

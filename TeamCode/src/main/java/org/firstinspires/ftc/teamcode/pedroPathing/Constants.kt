@@ -1,486 +1,369 @@
 /*
- * PEDRO VERSION: com.pedropathing:ftc:2.1.2 + com.pedropathing:telemetry:1.0.0 (Maven Central),
- * declared in TeamCode/build.gradle.
+ * PEDRO VERSION: com.pedropathing:core:3.0.2 + revhub:3.0.2 (+ tuning:1.0.3 for AutoTune), Maven
+ * Central, declared in TeamCode/build.gradle. Migrated from 2.1.2 per docs/PEDRO.md section 8.
  *
- * Why 2.1.2 and not 3.0.2:
- * - 2.1.2 is the last 2.x release. The team's jimmy-2 robot runs it in competition.
- * - Every GoBildaPinpointDriver call inside Pedro's PinpointLocalizer was checked at the bytecode
- *   level against FTC SDK Hardware 12.0.0, and all of them resolve. 2.1.2 is SDK 12 compatible.
- * - 3.x is a full rewrite: Foresight instead of predictive braking, ForesightConfig, MecanumConfig,
- *   and PinpointConfig. FollowerConstants, MecanumConstants, PinpointConstants and
- *   PathConstraints do not exist there. The 3.x Quickstart's Constants.create() is a stub that
- *   returns null, and about 20 3.x issues are open (docs/PEDRO.md sections 5.2 and 7).
+ * 3.0.2 rules this file and auto/PathFactory.kt follow (PEDRO.md 8.3):
+ * - Never the 3-arg Path.linear(a, b, endT) or Interpolator.piecewise(): PiecewiseInterpolator
+ *   NPEs at t slightly above 1 (#207, fixed only on main).
+ * - Never ManualDrive.headingLock (#199). Drive has its own heading lock.
  *
- * Everything that touches a Pedro constant class lives in this file and Tuning.kt, so a
- * version switch rewrites only these two files.
+ * Everything that touches a Pedro config class lives in this file and Tuning.kt.
  */
 package org.firstinspires.ftc.teamcode.pedroPathing
 
 import com.bylazar.configurables.annotations.Configurable
+import com.pedropathing.algorithm.Foresight
+import com.pedropathing.algorithm.ForesightConfig
+import com.pedropathing.config.ConfigVar
+import com.pedropathing.controllers.Controller
 import com.pedropathing.follower.Follower
-import com.pedropathing.follower.FollowerConstants
-import com.pedropathing.ftc.FollowerBuilder
-import com.pedropathing.ftc.drivetrains.MecanumConstants
-import com.pedropathing.ftc.localization.constants.PinpointConstants
-import com.pedropathing.geometry.Pose
-import com.pedropathing.math.Vector
-import com.pedropathing.paths.PathConstraints
+import com.pedropathing.math.Matrix
+import com.pedropathing.math.Vector2D
+import com.pedropathing.revhub.drivetrains.Mecanum
+import com.pedropathing.revhub.drivetrains.MecanumConfig
+import com.pedropathing.revhub.localizers.PinpointConfig
+import com.pedropathing.revhub.localizers.PinpointLocalizer
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver
 import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.HardwareMap
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit
 import org.firstinspires.ftc.teamcode.core.HardwareNames
 import org.firstinspires.ftc.teamcode.core.Tunables
+import java.util.OptionalDouble
 
 /**
- * Pedro Pathing 2.1.2 configuration for Benadryl: mecanum drive with a goBILDA Pinpoint and two
- * swingarm pods.
+ * Pedro Pathing 3.0.2 configuration for Benadryl: mecanum drive, goBILDA Pinpoint, two swingarm pods,
+ * Foresight follower.
  *
  * How values flow:
- * - Every number is a `@JvmField var` here. Panels can edit it live in tuning OpModes, and it is
- *   registered with [Tunables] as `pedro.<name>`, so a value a tuner saves to tuning.json wins
- *   over the Kotlin default at the next init.
- * - [createFollower] builds new Pedro constant objects from these vars on every call. Nothing
- *   Pedro-owned is shared between OpModes. This also avoids the 2.1.2 leak where
- *   `setGlobalDeceleration(x)` and `setBrakingStart` mutate the static default PathConstraints
- *   (PEDRO.md 5.3.3).
- * - Drive motor directions come from the MotorDirectionWizard keys (`fl.reversed` and so on). They
- *   are read with [Tunables.stored], not registered, so a Drive subsystem can register the same
- *   key without either side clobbering the other.
+ * - Every number is a `@JvmField var` here, registered with [Tunables] as `pedro.<name>`, so a value
+ *   a tuner saves to tuning.json wins over the Kotlin default at the next init. Panels can edit them.
+ * - [createFollower] builds NEW MecanumConfig, PinpointConfig and ForesightConfig objects on every
+ *   call. Per-path `maxPathSpeed.at(x)` modifiers mutate the ForesightConfig and only revert on the
+ *   next segment or release, so a shared config could leak a speed cap into the next OpMode.
+ * - Every ConfigVar is read once in [createFollower] ([requireComplete]), so a missing or invalid
+ *   value fails at init (Drive.create turns that into an ABSENT drive), not at the first path.
+ * - Drive motor directions come from the MotorDirectionWizard keys (`fl.reversed` and so on), read
+ *   with [Tunables.stored].
  *
- * The control algorithm is PREDICTIVE BRAKING (PEDRO.md 2.1). While it is on, these are inert:
- * drive PIDF, translational PIDF, the drive Kalman filter, brakingStrength, brakingStart, the
- * zero power accelerations, xVelocity and yVelocity (unless [useMeasuredWheelVector]), and
- * PredictiveBrakingCoefficients.maximumBrakingPower, which 2.1.2 never reads. Those values are
- * kept here only so that switching [usePredictiveBraking] off gives a working PIDF follower.
+ * FORESIGHT VALUES ARE PLACEHOLDERS (docs example robot) until AutoTune's Foresight procedure has
+ * been run and saved ([foresightTuned]). Until then every auto path is capped at
+ * [untunedMaxPathSpeed] of top speed.
  */
 @Configurable
 object Constants {
 
-    // =============================================================== Robot
+    // =============================================================== Foresight: model (AutoTune output)
     /**
-     * Robot mass in KILOGRAMS. Pedro uses it only for centripetal correction, which is 0 under
-     * predictive braking, so the value has no effect right now. CAD has no usable mass (materials
-     * unset). Weigh the finished robot on a bathroom scale and enter it.
-     * PLACEHOLDER: 13.0 kg is a typical full FTC robot.
+     * Set true by the Foresight procedure when it saves. While false, the values below are the docs'
+     * example robot and auto paths run at most [untunedMaxPathSpeed] of top speed.
      */
-    @JvmField var massKg = 13.0
+    @JvmField var foresightTuned = false
 
-    // =============================================================== Algorithm choice
+    /** Speed cap (fraction of max achievable velocity) for auto paths while [foresightTuned] is false. */
+    @JvmField var untunedMaxPathSpeed = 0.5
+
     /**
-     * true: predictive braking (the recommended 2.1.x algorithm, PEDRO.md 3). false: the classic
-     * PIDF follower (drive and translational PIDF plus zero power acceleration, PEDRO.md 3.1).
+     * Top speeds (in/s) forward and sideways, from the Foresight procedure's velocity steps.
+     * PLACEHOLDER. CAD free speed is about 92 in/s (6000 rpm motors at 14:1 on 104 mm wheels).
      */
-    @JvmField var usePredictiveBraking = true
+    @JvmField var maxForwardVelocity = 72.73
+    @JvmField var maxStrafeVelocity = 52.34
 
-    // =============================================================== Predictive braking
-    // Output power = kP * (remainingDistance - brakingDistance(v)), where
-    // brakingDistance(v) = kQuadratic * v * |v| + kLinear * v (PredictiveBrakingController.java:41-51).
-    // kP is the only translational gain. It sets both how hard the robot approaches the end and
-    // how stiffly it holds there.
+    /** Coasting deceleration magnitude (in/s^2), from the deceleration steps. PLACEHOLDER. */
+    @JvmField var naturalForwardDeceleration = 85.01
+    @JvmField var naturalStrafeDeceleration = 104.50
 
     /**
-     * Approach and hold gain. Tune with Tests > Line: raise it until the robot jitters at the stop,
-     * then back off. Typical range 0.05 to 0.3. A lower kP with a higher kQuadratic brakes earlier
-     * and more smoothly.
+     * Body-frame braking distance model: d = linear * v + quadratic * v * |v|, per axis.
+     * From the forward/strafe braking steps. PLACEHOLDER.
      */
-    @JvmField var brakingKP = 0.1
+    @JvmField var forwardBrakeLinear = 0.10606
+    @JvmField var forwardBrakeQuadratic = 0.0014664
+    @JvmField var strafeBrakeLinear = 0.08719
+    @JvmField var strafeBrakeQuadratic = 0.0013837
 
-    /** Velocity-proportional braking distance (in per in/s). Comes from the Predictive Braking Tuner. PLACEHOLDER. */
-    @JvmField var brakingKLinear = 0.05
+    /** Heading braking model: d = linear * w + quadratic * w * |w| (rad). PLACEHOLDER. */
+    @JvmField var headingBrakeLinear = 0.05642
+    @JvmField var headingBrakeQuadratic = 0.006383
 
-    /** v^2 braking distance (in per (in/s)^2). Comes from the Predictive Braking Tuner. PLACEHOLDER. */
-    @JvmField var brakingKQuadratic = 0.0017
-
-    // =============================================================== Heading PIDF (live in both algorithms)
-    // Error is in radians and output is in power. Tune with Manual > Heading Tuner: push the robot,
-    // raise P until it returns fast without oscillating, then add D for damping.
-    // F is a stiction kick in the turn direction that is added at ANY nonzero error
-    // (VectorCalculator.java:243). Keep it at or below 0.02, or the robot creeps at the target.
-    // Docs reference values are (1.5, 0, 0.1, 0).
-    @JvmField var headingP = 1.0
-    @JvmField var headingI = 0.0
-    @JvmField var headingD = 0.05
-    @JvmField var headingF = 0.01
-
+    // =============================================================== Foresight: controllers
     /**
-     * Secondary heading PIDF, used when |heading error| < [headingPIDFSwitch]. Off by default.
-     * jimmy-2's secondary P sat 50x below its primary (0.02 vs 1.0). That gives a hard power drop
-     * at 9 deg and an F-only creep at the target (PEDRO.md 4.1). If you enable it, tune it with the
-     * Heading Tuner and keep its P near the primary's, not orders of magnitude lower.
+     * Heading feedback kP (power per rad of projected heading error). Heading tuner step. PLACEHOLDER.
+     * Key `pedro.foresightHeadingP`, not 2.x's `pedro.headingP` (a heading PIDF P with another
+     * meaning), so an old tuning.json value is never loaded into Foresight.
      */
-    @JvmField var useSecondaryHeadingPIDF = false
-    @JvmField var secondaryHeadingP = 0.8
-    @JvmField var secondaryHeadingI = 0.0
-    @JvmField var secondaryHeadingD = 0.05
-    @JvmField var secondaryHeadingF = 0.01
+    @JvmField var foresightHeadingP = 5.2587
 
-    /** Heading error (rad) below which the secondary heading PIDF takes over. Default pi/20 (9 deg). */
-    @JvmField var headingPIDFSwitch = Math.PI / 20
-
-    // =============================================================== PIDF mode only (inert under predictive braking)
-    /** Translational PIDF on cross-track error. Manual > Translational Tuner. Pedro defaults. */
-    @JvmField var translationalP = 0.1
-    @JvmField var translationalI = 0.0
-    @JvmField var translationalD = 0.0
-    @JvmField var translationalF = 0.015
-
-    /** Drive filtered PIDF (P, I, D, T = filter time constant, F). Manual > Drive Tuner. Pedro defaults. */
-    @JvmField var driveP = 0.025
-    @JvmField var driveI = 0.0
-    @JvmField var driveD = 0.00001
-    @JvmField var driveT = 0.6
-    @JvmField var driveF = 0.01
+    /** Static heading kick in the turn direction. Keep at or near 0, or the robot creeps at the target. */
+    @JvmField var headingStaticFF = 0.0
 
     /**
-     * Coasting deceleration in in/s^2 (negative). Comes from the Automatic > Zero Power Acceleration
-     * tuners. Average several runs at full battery. Pedro defaults, PLACEHOLDER.
+     * Translational kP per axis: "primary" applies above [translationalSwitchIn] of cross-track
+     * error, "secondary" below it. Translational steps. PLACEHOLDER.
      */
-    @JvmField var forwardZeroPowerAcceleration = -41.278
-    @JvmField var lateralZeroPowerAcceleration = -59.7819
+    @JvmField var forwardTranslationalPrimaryP = 0.3
+    @JvmField var forwardTranslationalSecondaryP = 0.1
+    @JvmField var strafeTranslationalPrimaryP = 0.3
+    @JvmField var strafeTranslationalSecondaryP = 0.1
+    @JvmField var translationalSwitchIn = 2.5
 
+    /** Velocity feedforward kV for coasting and braking. Foresight procedure. PLACEHOLDER. */
+    @JvmField var coastKV = 0.010978
+    @JvmField var brakeKV = 0.008732
+
+    // =============================================================== Foresight: behavior
     /**
-     * Centripetal correction = scaling * mass * v^2 * curvature. Keep it 0 for predictive braking
-     * (docs2 predictive/configuration.mdx step 3). In PIDF mode, start at 0.0005 and use the
-     * Centripetal Tuner: if the robot corrects toward the inside of the curve, lower it. If it
-     * drifts outward, raise it.
+     * Largest power Foresight applies against the current motion (Pedro default 0.2). This also caps
+     * how hard a HOLD resists a push (PEDRO.md 8.2 item 4). Higher stops harder and heats the hub.
      */
-    @JvmField var centripetalScaling = 0.0
+    @JvmField var maxBrakingPower = 0.2
 
-    // =============================================================== Hold, turn, stuck
+    /** 1 = brake for the exact end. Below 1 undershoots (safer), above 1 overshoots. */
+    @JvmField var brakeAggression = 1.0
+
+    /** How much heading correction is prioritized over drive (0..1). Pedro default 0.5. */
+    @JvmField var headingDriveRatio = 0.5
+
+    /** Above these errors correction is prioritized over drive (in, deg). Pedro defaults. */
+    @JvmField var translationalDeviationToleranceIn = 2.5
+    @JvmField var headingDeviationToleranceDeg = 11.25
+
+    /** true: segments of one chain hand momentum on instead of stopping at each join. */
+    @JvmField var pathSkip = true
+
     /**
-     * Multipliers on correction while holding the end point (Pedro defaults 0.45 and 0.35).
-     * HYPER-OPT (PEDRO.md 4.3): the default hold is a weakened controller, and shots are fired from
-     * a held pose. These are raised for a stiffer hold. If the robot jitters or the motors heat
-     * while holding, lower them back toward the defaults.
+     * Hold-point multipliers. In 3.x they apply only to hold(pose, true): the automatic end-of-path
+     * hold is full strength. Kept at the raised 2.x values for explicit scaled holds.
      */
     @JvmField var holdPointTranslationalScaling = 0.6
     @JvmField var holdPointHeadingScaling = 0.5
 
-    /** true: followPath(path) holds the end pose by default (Follower.java:276-278). */
+    /** true: a finished path holds its end pose (Follower.holdEnd). */
     @JvmField var automaticHoldEnd = true
 
-    /** turn() and turnTo() count as done below this heading error (rad). */
-    @JvmField var turnHeadingErrorThreshold = 0.01
-
-    /**
-     * Stuck detector: if speed stays below stuckVelocity (in/s) for stuckTimeoutMs while closest-t
-     * is between the low and high t values, the path ends (Follower.java:528-541). Lower the timeout
-     * per OpMode for deliberate wall or gate pushes (PEDRO.md 4.9). Pedro defaults.
-     */
-    @JvmField var stuckVelocity = 1.0
-    @JvmField var stuckTValueLow = 0.1
-    @JvmField var stuckTValueHigh = 0.8
-    @JvmField var stuckTimeoutMs = 500.0
-
     // =============================================================== Path end constraints
-    // A path finishes once closest-t >= tValue, and then EITHER timeoutMs has elapsed OR velocity,
-    // translational and heading error are ALL under their limits (Follower.java:563-586).
-    // These are built with the full 8-argument PathConstraints constructor. The 4-argument form
-    // silently sets velocity 0.1, translational 0.1 and heading 0.007, which are almost never met,
-    // so every path would end on the timeout (PEDRO.md 4.2 and 5.3.4).
+    // A path is at its end once closest-t >= tValueConstraint. isBusy() then clears on the timeout OR
+    // (velocity AND translational AND heading) under their limits. Gate actions on measured pose and
+    // velocity (AutoCommands DriveTo), not on isBusy() alone.
 
-    /**
-     * Closest-t at which a path counts as at its end, and at which a chain advances. Lower values
-     * let actions fire sooner. Use 0.95 to 0.97 for predictive braking. Below 0.9, braking gets cut
-     * short (PEDRO.md 4.13).
-     */
+    /** Closest-t at which a path counts as at its end (3.x stores 1 - this as parametricTConstraint). */
     @JvmField var tValueConstraint = 0.97
 
-    // These looser velocity and heading limits let isBusy() go false while the robot is still
-    // creeping. Gate shots on follower velocity and pose error, not on isBusy() alone (PEDRO.md 4.2).
-    // Chain building (HYPER-OPT, PEDRO.md 4.1): chain segments that do not need a full stop. When a
-    // chain's last segment is short, add the no-arg .setGlobalDeceleration() so braking starts on the
-    // segment before it. Never use the 1-arg form, which mutates the shared static constraints.
-
-    /**
-     * End early when slower than this (in/s). HYPER-OPT (PEDRO.md 4.2b): Pedro's default is 0.1,
-     * which is almost never met.
-     */
+    /** HYPER-OPT (PEDRO.md 4.2b): Pedro's 0.1 in/s is almost never met. */
     @JvmField var velocityConstraint = 2.0
-
-    /** End early when cross-track error to the closest path point is under this (in). */
     @JvmField var translationalConstraint = 0.5
 
-    /** End early when heading error is under this (rad, about 1.7 deg). HYPER-OPT (PEDRO.md 4.2b): the default is 0.007. */
+    /** HYPER-OPT (PEDRO.md 4.2b): rad, about 1.7 deg. Pedro default 0.007. */
     @JvmField var headingConstraint = 0.03
 
-    /**
-     * Maximum dwell (ms) after reaching tValue. The timer starts at the t crossing, while the robot
-     * is still braking. Lowering this lets isBusy() go false while the robot is still moving
-     * (PEDRO.md 4.2 caveat). Kept at Pedro's 100. Shorten it per path only when the next action
-     * gates on velocity and pose error.
-     */
+    /** Maximum dwell (ms) after the end hold starts. Pedro default 100. */
     @JvmField var timeoutConstraintMs = 100.0
 
-    /** PIDF mode only: multiplies zero power acceleration * 4 for the braking target. Inert under predictive braking. */
-    @JvmField var brakingStrength = 1.0
-
-    /** PIDF mode with 1-arg global deceleration only. Inert under predictive braking. */
-    @JvmField var brakingStart = 1.0
-
-    /** Newton iterations for the closest-point search on curves. 10 is plenty. Lower it only if CPU-bound. */
-    @JvmField var bezierCurveSearchLimit = 10
-
     // =============================================================== Mecanum drivetrain
-    /** Cap on every wheel power from the follower, 0..1. Lower it to slow the whole robot. Use follower.setMaxPower for one path. */
-    @JvmField var maxPower = 1.0
-
     /**
-     * Full-power cruise speeds (in/s) from the Automatic > Forward/Lateral Velocity tuners.
-     * Placeholders are Pedro's defaults (81.34, 65.43). CAD free speed is about 92 in/s for 6000 rpm
-     * motors at 14:1 on 104 mm wheels. In 2.1.2 these are read only by the PIDF drive path, and
-     * the setters do not update the wheel mix (PEDRO.md 5.3.1). See [useMeasuredWheelVector].
-     */
-    @JvmField var xVelocity = 81.34187
-    @JvmField var yVelocity = 65.43028
-
-    /**
-     * Opt-in fix for PEDRO.md 5.3.1: rebuild the mecanum frontLeftVector from the measured
-     * [xVelocity]/[yVelocity] ratio, using the same expression as MecanumConstants.java:16-22.
-     * Off by default, because Pedro marks that vector "should not be changed" and the effect is a few
-     * percent. Turn it on only if a diagonal path shows steady cross-track error, and keep it on only
-     * if that error shrinks.
-     */
-    @JvmField var useMeasuredWheelVector = false
-
-    /**
-     * A wheel power is re-sent only if it changed by more than this (Mecanum.java:226-230).
-     * HYPER-OPT (PEDRO.md 4.12): Pedro's 0.01 quantizes the small hold-at-end powers coarsely, so
-     * it is lowered to 0.005. That costs more hub writes per loop. If the loop goes over budget,
-     * check LoopBenchmark and return to 0.01.
+     * A wheel power is re-sent only if it changed by at least this (CachedMotor).
+     * HYPER-OPT (PEDRO.md 4.12): Pedro's 0.01 quantizes small hold powers coarsely. If the loop goes
+     * over budget, check LoopBenchmark and return to 0.01.
      */
     @JvmField var motorCachingThreshold = 0.005
 
-    /** Brake mode for startTeleopDrive() only. Autos run in FLOAT and brake with active power. */
+    /** BRAKE zero-power mode in manual (teleop) driving. Autos run FLOAT and brake with active power. */
     @JvmField var useBrakeModeInTeleOp = true
 
-    /**
-     * Battery sag compensation: powers *= (V0 - V0*k) / (V - V0^2*k/V) (Mecanum.java:177-182). It
-     * adds one hub voltage read per loop. If you turn it on, run the Predictive Braking Tuner again
-     * with it on, because the braking fit depends on voltage (PEDRO.md 4.6). Off until measured.
-     */
-    @JvmField var useVoltageCompensation = false
-    @JvmField var nominalVoltage = 12.0
-    @JvmField var staticFrictionCoefficient = 0.1
-
-    // Directions read from MotorDirectionWizard keys; these are the fallbacks when no key is saved.
-    // Pedro expects positive power to drive each wheel forward.
     private const val DEFAULT_LEFT_REVERSED = true
     private const val DEFAULT_RIGHT_REVERSED = false
 
     // =============================================================== Pinpoint localizer
     /**
-     * Y offset of the FORWARD (parallel) pod from the turning center, inches, left positive.
-     * CAD: 2.52 in left (docs/CAD.md Localization). Check it with Localization > Offsets Tuner.
+     * Y offset of the FORWARD (X) pod from the turning center, inches, left positive.
+     * CAD: 2.52 in left (docs/CAD.md Localization). 3.x PinpointConfig.xPodOffset.
      */
     @JvmField var forwardPodY = 2.52
 
     /**
-     * X offset of the STRAFE (perpendicular) pod from the turning center, inches, forward positive.
-     * CAD: 5.69 in behind (docs/CAD.md Localization).
+     * X offset of the STRAFE (Y) pod from the turning center, inches, forward positive.
+     * CAD: 5.69 in behind (docs/CAD.md Localization). 3.x PinpointConfig.yPodOffset.
      */
     @JvmField var strafePodX = -5.69
 
     /**
-     * TODO(robot): run Localization Test. Push forward and x must increase. Push left and y must
-     * increase. If one does not, flip that flag. Both are unverified on the real robot.
+     * TODO(robot): Pinpoint procedure or Odometry Test. Push forward and x must increase. Push left
+     * and y must increase. Both unverified on the real robot. 3.x issue #185 was a tuner bug that
+     * reversed the strafe pod; re-check both after porting.
      */
     @JvmField var forwardEncoderReversed = false
     @JvmField var strafeEncoderReversed = false
 
     /**
-     * Ticks per mm override. 0 means use the goBILDA swingarm pod constant, 13.26291 ticks/mm
-     * (SDK 12). Set it only if a 96 in tape-measure push reads off by a ratio:
-     * new = old * reported / actual, with old = 13.26291 the first time (PEDRO.md 3 step 2c).
+     * Ticks per mm override. 0 means the goBILDA swingarm pod constant (13.26291 ticks/mm). Set it
+     * only if a 96 in tape-measure push reads off by a ratio: new = old * reported / actual.
      */
     @JvmField var customEncoderResolutionTicksPerMm = 0.0
 
     /**
      * HYPER-OPT (docs/LOOP_TIME.md 6): narrow the Pinpoint I2C bulk read to the six registers
-     * Pedro's PinpointLocalizer.update() uses: position x/y/h and velocity x/y/h. Tuning OpModes
-     * skip this, because the multiplier tuners read the raw encoder registers. Firmware v1/v2
-     * throws on setBulkReadScope. That is caught, and the full read stays in place.
+     * PinpointLocalizer.update() uses. Tuning skips this (the pod tuners read raw encoders).
+     * Firmware v1/v2 throws on setBulkReadScope; that is caught and the full read stays.
      */
     @JvmField var narrowPinpointBulkRead = true
 
-    // The Pinpoint's yawScalar is deliberately not exposed. Setting it overrides the factory IMU
-    // calibration (docs2 pinpoint.mdx).
-
     init {
-        Tunables.register("pedro.massKg", ::massKg)
-        Tunables.register("pedro.usePredictiveBraking", ::usePredictiveBraking)
-        Tunables.register("pedro.brakingKP", ::brakingKP)
-        Tunables.register("pedro.brakingKLinear", ::brakingKLinear)
-        Tunables.register("pedro.brakingKQuadratic", ::brakingKQuadratic)
-        Tunables.register("pedro.headingP", ::headingP)
-        Tunables.register("pedro.headingI", ::headingI)
-        Tunables.register("pedro.headingD", ::headingD)
-        Tunables.register("pedro.headingF", ::headingF)
-        Tunables.register("pedro.useSecondaryHeadingPIDF", ::useSecondaryHeadingPIDF)
-        Tunables.register("pedro.secondaryHeadingP", ::secondaryHeadingP)
-        Tunables.register("pedro.secondaryHeadingI", ::secondaryHeadingI)
-        Tunables.register("pedro.secondaryHeadingD", ::secondaryHeadingD)
-        Tunables.register("pedro.secondaryHeadingF", ::secondaryHeadingF)
-        Tunables.register("pedro.headingPIDFSwitch", ::headingPIDFSwitch)
-        Tunables.register("pedro.translationalP", ::translationalP)
-        Tunables.register("pedro.translationalI", ::translationalI)
-        Tunables.register("pedro.translationalD", ::translationalD)
-        Tunables.register("pedro.translationalF", ::translationalF)
-        Tunables.register("pedro.driveP", ::driveP)
-        Tunables.register("pedro.driveI", ::driveI)
-        Tunables.register("pedro.driveD", ::driveD)
-        Tunables.register("pedro.driveT", ::driveT)
-        Tunables.register("pedro.driveF", ::driveF)
-        Tunables.register("pedro.forwardZeroPowerAcceleration", ::forwardZeroPowerAcceleration)
-        Tunables.register("pedro.lateralZeroPowerAcceleration", ::lateralZeroPowerAcceleration)
-        Tunables.register("pedro.centripetalScaling", ::centripetalScaling)
-        Tunables.register("pedro.holdPointTranslationalScaling", ::holdPointTranslationalScaling)
-        Tunables.register("pedro.holdPointHeadingScaling", ::holdPointHeadingScaling)
-        Tunables.register("pedro.automaticHoldEnd", ::automaticHoldEnd)
-        Tunables.register("pedro.turnHeadingErrorThreshold", ::turnHeadingErrorThreshold)
-        Tunables.register("pedro.stuckVelocity", ::stuckVelocity)
-        Tunables.register("pedro.stuckTValueLow", ::stuckTValueLow)
-        Tunables.register("pedro.stuckTValueHigh", ::stuckTValueHigh)
-        Tunables.register("pedro.stuckTimeoutMs", ::stuckTimeoutMs)
-        Tunables.register("pedro.tValueConstraint", ::tValueConstraint)
-        Tunables.register("pedro.velocityConstraint", ::velocityConstraint)
-        Tunables.register("pedro.translationalConstraint", ::translationalConstraint)
-        Tunables.register("pedro.headingConstraint", ::headingConstraint)
-        Tunables.register("pedro.timeoutConstraintMs", ::timeoutConstraintMs)
-        Tunables.register("pedro.brakingStrength", ::brakingStrength)
-        Tunables.register("pedro.brakingStart", ::brakingStart)
-        Tunables.register("pedro.bezierCurveSearchLimit", ::bezierCurveSearchLimit)
-        Tunables.register("pedro.maxPower", ::maxPower)
-        Tunables.register("pedro.xVelocity", ::xVelocity)
-        Tunables.register("pedro.yVelocity", ::yVelocity)
-        Tunables.register("pedro.useMeasuredWheelVector", ::useMeasuredWheelVector)
-        Tunables.register("pedro.motorCachingThreshold", ::motorCachingThreshold)
-        Tunables.register("pedro.useBrakeModeInTeleOp", ::useBrakeModeInTeleOp)
-        Tunables.register("pedro.useVoltageCompensation", ::useVoltageCompensation)
-        Tunables.register("pedro.nominalVoltage", ::nominalVoltage)
-        Tunables.register("pedro.staticFrictionCoefficient", ::staticFrictionCoefficient)
-        Tunables.register("pedro.forwardPodY", ::forwardPodY)
-        Tunables.register("pedro.strafePodX", ::strafePodX)
-        Tunables.register("pedro.forwardEncoderReversed", ::forwardEncoderReversed)
-        Tunables.register("pedro.strafeEncoderReversed", ::strafeEncoderReversed)
-        Tunables.register("pedro.customEncoderResolutionTicksPerMm", ::customEncoderResolutionTicksPerMm)
-        Tunables.register("pedro.narrowPinpointBulkRead", ::narrowPinpointBulkRead)
+        listOf(
+            "maxForwardVelocity" to ::maxForwardVelocity, "maxStrafeVelocity" to ::maxStrafeVelocity,
+            "naturalForwardDeceleration" to ::naturalForwardDeceleration,
+            "naturalStrafeDeceleration" to ::naturalStrafeDeceleration,
+            "forwardBrakeLinear" to ::forwardBrakeLinear, "forwardBrakeQuadratic" to ::forwardBrakeQuadratic,
+            "strafeBrakeLinear" to ::strafeBrakeLinear, "strafeBrakeQuadratic" to ::strafeBrakeQuadratic,
+            "headingBrakeLinear" to ::headingBrakeLinear, "headingBrakeQuadratic" to ::headingBrakeQuadratic,
+            "foresightHeadingP" to ::foresightHeadingP, "headingStaticFF" to ::headingStaticFF,
+            "forwardTranslationalPrimaryP" to ::forwardTranslationalPrimaryP,
+            "forwardTranslationalSecondaryP" to ::forwardTranslationalSecondaryP,
+            "strafeTranslationalPrimaryP" to ::strafeTranslationalPrimaryP,
+            "strafeTranslationalSecondaryP" to ::strafeTranslationalSecondaryP,
+            "translationalSwitchIn" to ::translationalSwitchIn,
+            "coastKV" to ::coastKV, "brakeKV" to ::brakeKV,
+            "untunedMaxPathSpeed" to ::untunedMaxPathSpeed,
+            "maxBrakingPower" to ::maxBrakingPower, "brakeAggression" to ::brakeAggression,
+            "headingDriveRatio" to ::headingDriveRatio,
+            "translationalDeviationToleranceIn" to ::translationalDeviationToleranceIn,
+            "headingDeviationToleranceDeg" to ::headingDeviationToleranceDeg,
+            "holdPointTranslationalScaling" to ::holdPointTranslationalScaling,
+            "holdPointHeadingScaling" to ::holdPointHeadingScaling,
+            "tValueConstraint" to ::tValueConstraint, "velocityConstraint" to ::velocityConstraint,
+            "translationalConstraint" to ::translationalConstraint, "headingConstraint" to ::headingConstraint,
+            "timeoutConstraintMs" to ::timeoutConstraintMs,
+            "motorCachingThreshold" to ::motorCachingThreshold,
+            "forwardPodY" to ::forwardPodY, "strafePodX" to ::strafePodX,
+            "customEncoderResolutionTicksPerMm" to ::customEncoderResolutionTicksPerMm,
+        ).forEach { (name, prop) -> Tunables.register("pedro.$name", prop) }
+        listOf(
+            "foresightTuned" to ::foresightTuned, "pathSkip" to ::pathSkip,
+            "automaticHoldEnd" to ::automaticHoldEnd, "useBrakeModeInTeleOp" to ::useBrakeModeInTeleOp,
+            "forwardEncoderReversed" to ::forwardEncoderReversed, "strafeEncoderReversed" to ::strafeEncoderReversed,
+            "narrowPinpointBulkRead" to ::narrowPinpointBulkRead,
+        ).forEach { (name, prop) -> Tunables.register("pedro.$name", prop) }
     }
 
-    /** Competition entry point. Call after Tunables.load() (OpModeBase does this). Blocks ~300 ms (Pinpoint reset). */
+    /**
+     * Competition entry point. Call after Tunables.load() (OpModeBase does this). Blocks about 500 ms
+     * (Pinpoint reset sleep in PinpointLocalizer).
+     *
+     * The localizer is wrapped in [LatchedLocalizer], so core/Robot can read the pose, let the
+     * subsystems validate it, and only then let the follower drive on it.
+     */
     @JvmStatic
     fun createFollower(hardwareMap: HardwareMap): Follower = createFollower(hardwareMap, forTuning = false)
 
-    /**
-     * @param forTuning keeps the full Pinpoint bulk read, because the tuners read the raw encoders.
-     * @param zeroPodOffsets builds the localizer with both pod offsets at 0, for the Offsets Tuner.
-     */
+    /** @param forTuning keeps the full Pinpoint bulk read, because the pod tuners read raw encoders. */
     @JvmStatic
-    fun createFollower(hardwareMap: HardwareMap, forTuning: Boolean, zeroPodOffsets: Boolean = false): Follower {
-        val follower = FollowerBuilder(followerConstants(), hardwareMap)
-            // Required. It also installs these as the static default constraints for pathBuilder().
-            .pathConstraints(pathConstraints())
-            .mecanumDrivetrain(mecanumConstants())
-            .pinpointLocalizer(pinpointConstants(zeroPodOffsets))
-            .build()
+    fun createFollower(hardwareMap: HardwareMap, forTuning: Boolean): Follower {
+        val foresight = foresightConfig()
+        requireComplete(foresight)
+        val drivetrain = Mecanum(hardwareMap, mecanumConfig())
+        val localizer = LatchedLocalizer(PinpointLocalizer(hardwareMap, pinpointConfig(zeroPodOffsets = false)))
+        val follower = Follower(localizer, drivetrain, Foresight(foresight))
+        follower.holdEnd.set(automaticHoldEnd)
         if (narrowPinpointBulkRead && !forTuning) narrowPinpointRead(hardwareMap)
         return follower
     }
 
+    /** Speed cap (fraction of top speed) for an auto path that asked for [requested]. */
+    @JvmStatic
+    fun pathSpeed(requested: Double): Double =
+        if (foresightTuned) requested else minOf(requested, untunedMaxPathSpeed)
+
+    // ------------------------------------------------------------------ config builders
+
+    @JvmStatic
+    fun mecanumConfig(): MecanumConfig = MecanumConfig { c ->
+        c.frontLeftName.set(HardwareNames.Drive.FRONT_LEFT)
+        c.backLeftName.set(HardwareNames.Drive.BACK_LEFT)
+        c.frontRightName.set(HardwareNames.Drive.FRONT_RIGHT)
+        c.backRightName.set(HardwareNames.Drive.BACK_RIGHT)
+        c.frontLeftDirection.set(driveMotorDirection(HardwareNames.Drive.FRONT_LEFT))
+        c.backLeftDirection.set(driveMotorDirection(HardwareNames.Drive.BACK_LEFT))
+        c.frontRightDirection.set(driveMotorDirection(HardwareNames.Drive.FRONT_RIGHT))
+        c.backRightDirection.set(driveMotorDirection(HardwareNames.Drive.BACK_RIGHT))
+        c.manualBrakeMode.set(useBrakeModeInTeleOp)
+        c.powerThreshold.set(motorCachingThreshold)
+    }
+
+    /** @param zeroPodOffsets both offsets 0, for the pod-offset procedure. */
+    @JvmStatic
+    fun pinpointConfig(zeroPodOffsets: Boolean): PinpointConfig = PinpointConfig { c ->
+        c.name.set(HardwareNames.Odometry.PINPOINT)
+        // Same convention as 2.x: setOffsets(forwardPodY, strafePodX) (PEDRO.md 8.3).
+        c.xPodOffset.set(if (zeroPodOffsets) 0.0 else forwardPodY)
+        c.yPodOffset.set(if (zeroPodOffsets) 0.0 else strafePodX)
+        c.offsetUnits.set(DistanceUnit.INCH)
+        c.globalDistanceUnit.set(DistanceUnit.INCH)
+        c.xPodDirection.set(encoderDirection(forwardEncoderReversed))
+        c.yPodDirection.set(encoderDirection(strafeEncoderReversed))
+        // 3.x defaults to the 4-bar pod; Benadryl has swingarm pods.
+        c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_SWINGARM_POD)
+        if (customEncoderResolutionTicksPerMm > 0.0) {
+            c.encoderResolutionUnit.set(DistanceUnit.MM)
+            c.ticksPerUnit.set(OptionalDouble.of(customEncoderResolutionTicksPerMm))
+        }
+        // 2.1.2 called resetPosAndIMU at construction; keep that. The start pose is set right after.
+        c.resetMode.set(PinpointLocalizer.ResetMode.RESET_AND_RECALIBRATE_IMU)
+    }
+
+    @JvmStatic
+    fun foresightConfig(): ForesightConfig = ForesightConfig { c -> applyTo(c) }
+
     /**
-     * Copies the current vars into an existing FollowerConstants without allocating. Pedro re-reads
-     * its constants on every update() (Follower.java:488, VectorCalculator.java:110), so tuning
-     * OpModes call this each loop to make Panels edits take effect live.
+     * Writes every var into [c]. Allocates controllers, so tuning OpModes only (live Panels edits).
+     * maxPathSpeed is left alone: it belongs to per-path modifiers.
      */
     @JvmStatic
-    fun applyTo(c: FollowerConstants) {
-        c.usePredictiveBraking = usePredictiveBraking
-        // setCoefficients keeps the 2.1.2 default maximumBrakingPower, which is never read (PEDRO.md 5.3.2).
-        c.predictiveBrakingCoefficients.setCoefficients(
-            brakingKP, brakingKLinear, brakingKQuadratic, c.predictiveBrakingCoefficients.maximumBrakingPower,
+    fun applyTo(c: ForesightConfig) {
+        c.headingFeedback.set(Controller.proportional(foresightHeadingP))
+        c.headingStaticFF.set(Controller.staticFeedforward(headingStaticFF))
+        c.forwardTranslational.set(
+            Controller.piecewise(Controller.proportional(forwardTranslationalSecondaryP))
+                .put(translationalSwitchIn, Controller.proportional(forwardTranslationalPrimaryP)),
         )
-        c.coefficientsHeadingPIDF.setCoefficients(headingP, headingI, headingD, headingF)
-        c.useSecondaryHeadingPIDF = useSecondaryHeadingPIDF
-        c.coefficientsSecondaryHeadingPIDF.setCoefficients(
-            secondaryHeadingP, secondaryHeadingI, secondaryHeadingD, secondaryHeadingF,
+        c.strafeTranslational.set(
+            Controller.piecewise(Controller.proportional(strafeTranslationalSecondaryP))
+                .put(translationalSwitchIn, Controller.proportional(strafeTranslationalPrimaryP)),
         )
-        c.headingPIDFSwitch = headingPIDFSwitch
-        c.coefficientsTranslationalPIDF.setCoefficients(translationalP, translationalI, translationalD, translationalF)
-        c.coefficientsDrivePIDF.setCoefficients(driveP, driveI, driveD, driveT, driveF)
-        // Secondary translational and drive PIDFs stay off. They are PIDF-mode only, and tuning
-        // them is not worth it with predictive braking as the main algorithm.
-        c.useSecondaryTranslationalPIDF = false
-        c.useSecondaryDrivePIDF = false
-        c.forwardZeroPowerAcceleration = forwardZeroPowerAcceleration
-        c.lateralZeroPowerAcceleration = lateralZeroPowerAcceleration
-        c.centripetalScaling = centripetalScaling
-        c.mass = massKg
-        c.holdPointTranslationalScaling = holdPointTranslationalScaling
-        c.holdPointHeadingScaling = holdPointHeadingScaling
-        c.automaticHoldEnd = automaticHoldEnd
-        c.turnHeadingErrorThreshold = turnHeadingErrorThreshold
-        c.BEZIER_CURVE_SEARCH_LIMIT = bezierCurveSearchLimit
-        c.stuckVelocity = stuckVelocity
-        c.stuckTValueLow = stuckTValueLow
-        c.stuckTValueHigh = stuckTValueHigh
-        c.stuckTimeout = stuckTimeoutMs
+        c.coast.set(Controller.proportionalFeedforward(coastKV))
+        c.brake.set(Controller.proportionalFeedforward(brakeKV))
+        c.linearBrakeCoefficients.set(Matrix.diag(forwardBrakeLinear, strafeBrakeLinear))
+        c.quadraticBrakeCoefficients.set(Matrix.diag(forwardBrakeQuadratic, strafeBrakeQuadratic))
+        c.headingBrakeCoefficients.set(Vector2D.cartesian(headingBrakeLinear, headingBrakeQuadratic))
+        c.maxAchievableForwardVelocity.set(maxForwardVelocity)
+        c.maxAchievableStrafeVelocity.set(maxStrafeVelocity)
+        c.naturalForwardDeceleration.set(naturalForwardDeceleration)
+        c.naturalStrafeDeceleration.set(naturalStrafeDeceleration)
+        c.maxBrakingPower.set(maxBrakingPower)
+        c.brakeAggression.set(brakeAggression)
+        c.headingDriveRatio.set(headingDriveRatio)
+        c.translationalDeviationTolerance.set(translationalDeviationToleranceIn)
+        c.headingDeviationTolerance.set(Math.toRadians(headingDeviationToleranceDeg))
+        c.pathSkip.set(pathSkip)
+        c.holdPointTranslationalScaling.set(holdPointTranslationalScaling)
+        c.holdPointHeadingScaling.set(holdPointHeadingScaling)
+        c.parametricTConstraint.set(1.0 - tValueConstraint)
+        c.velocityConstraint.set(velocityConstraint)
+        c.translationalConstraint.set(translationalConstraint)
+        c.headingConstraint.set(headingConstraint)
+        c.timeoutConstraint.set(timeoutConstraintMs)
     }
 
-    private fun followerConstants(): FollowerConstants = FollowerConstants().also { applyTo(it) }
-
-    private fun pathConstraints(): PathConstraints = PathConstraints(
-        tValueConstraint,
-        velocityConstraint,
-        translationalConstraint,
-        headingConstraint,
-        timeoutConstraintMs,
-        brakingStrength,
-        bezierCurveSearchLimit,
-        brakingStart,
-    )
-
-    private fun mecanumConstants(): MecanumConstants {
-        val drive = MecanumConstants()
-            .maxPower(maxPower)
-            .xVelocity(xVelocity)
-            .yVelocity(yVelocity)
-            .leftFrontMotorName(HardwareNames.Drive.FRONT_LEFT)
-            .leftRearMotorName(HardwareNames.Drive.BACK_LEFT)
-            .rightFrontMotorName(HardwareNames.Drive.FRONT_RIGHT)
-            .rightRearMotorName(HardwareNames.Drive.BACK_RIGHT)
-            .leftFrontMotorDirection(direction(HardwareNames.Drive.FRONT_LEFT, DEFAULT_LEFT_REVERSED))
-            .leftRearMotorDirection(direction(HardwareNames.Drive.BACK_LEFT, DEFAULT_LEFT_REVERSED))
-            .rightFrontMotorDirection(direction(HardwareNames.Drive.FRONT_RIGHT, DEFAULT_RIGHT_REVERSED))
-            .rightRearMotorDirection(direction(HardwareNames.Drive.BACK_RIGHT, DEFAULT_RIGHT_REVERSED))
-            .motorCachingThreshold(motorCachingThreshold)
-            .useBrakeModeInTeleOp(useBrakeModeInTeleOp)
-            .useVoltageCompensation(useVoltageCompensation)
-            .nominalVoltage(nominalVoltage)
-            .staticFrictionCoefficient(staticFrictionCoefficient)
-        if (useMeasuredWheelVector) {
-            // Same expression as MecanumConstants.java:16-22. It must be set before the Mecanum is
-            // built, because the Mecanum copies the vector at construction.
-            val polar = Pose.cartesianToPolar(xVelocity, -yVelocity)
-            drive.frontLeftVector = Vector(polar[0], polar[1]).normalize()
+    /**
+     * Reads every ConfigVar field of [config] once. ConfigVar.set() does not validate; get() does,
+     * and throws on a missing required value. Init is the place to find out.
+     */
+    @JvmStatic
+    fun requireComplete(config: Any) {
+        for (field in config.javaClass.fields) {
+            if (ConfigVar::class.java.isAssignableFrom(field.type)) {
+                (field.get(config) as ConfigVar<*>).get()
+            }
         }
-        return drive
-    }
-
-    private fun pinpointConstants(zeroPodOffsets: Boolean): PinpointConstants {
-        val pinpoint = PinpointConstants()
-            .forwardPodY(if (zeroPodOffsets) 0.0 else forwardPodY)
-            .strafePodX(if (zeroPodOffsets) 0.0 else strafePodX)
-            .distanceUnit(DistanceUnit.INCH)
-            .hardwareMapName(HardwareNames.Odometry.PINPOINT)
-            .encoderResolution(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_SWINGARM_POD)
-            .forwardEncoderDirection(encoderDirection(forwardEncoderReversed))
-            .strafeEncoderDirection(encoderDirection(strafeEncoderReversed))
-        if (customEncoderResolutionTicksPerMm > 0.0) {
-            // Pedro passes this with distanceUnit (INCH), so convert ticks/mm to ticks/in.
-            pinpoint.customEncoderResolution(customEncoderResolutionTicksPerMm * 25.4)
-        }
-        return pinpoint
     }
 
     private fun narrowPinpointRead(hardwareMap: HardwareMap) {
