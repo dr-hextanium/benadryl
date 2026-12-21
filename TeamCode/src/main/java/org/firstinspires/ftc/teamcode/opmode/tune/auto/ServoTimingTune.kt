@@ -3,8 +3,12 @@ package org.firstinspires.ftc.teamcode.opmode.tune.auto
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
 import com.qualcomm.robotcore.hardware.AnalogInput
 import com.qualcomm.robotcore.hardware.Servo
+import org.firstinspires.ftc.teamcode.core.Tunables
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.AutoTuneOpMode
+import org.firstinspires.ftc.teamcode.opmode.tune.common.ServoGang
+import org.firstinspires.ftc.teamcode.opmode.tune.common.TurretPair
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TelemetryMenu
+import org.firstinspires.ftc.teamcode.subsystem.TurretConfig
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -21,7 +25,10 @@ import kotlin.math.max
  *   again when the servo stops. Includes the operator's reaction time (~0.2 s), so it reads long,
  *   which is the safe side for a timeout.
  *
- * Hold-to-run: no servo command is sent unless RIGHT BUMPER is held.
+ * Hold-to-run: no servo command is sent unless RIGHT BUMPER is held, and none in INIT. Every other
+ * servo is PWM-disabled from START, and the tested servo (or pair) is released on deadman release,
+ * abort, finish and stop, so a ganged partner never fights it. Pick a "Paired servo" to drive the
+ * two turret servos together (the partner gets 1 - p if mirrored, then the trim).
  */
 @TeleOp(name = "Servo Timing Tune", group = "Tune")
 class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
@@ -35,6 +42,9 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
         val positionA = form.number("Position A", 0.2, 0.01, 0.0, 1.0)
         val positionB = form.number("Position B", 0.8, 0.01, 0.0, 1.0)
         val trials = form.number("Trials per direction", 5.0, 1.0, 1.0, 20.0, "%.0f")
+        val paired = form.device("Paired servo (moves with it)", hardwareMap, Servo::class.java, optional = true)
+        val mirrored = form.toggle("Paired: mirrored (1 - p)", TurretConfig.mirrored)
+        val trim = form.number("Paired: trim", TurretConfig.rightTrim, TurretPair.TRIM_STEP, -TurretPair.MAX_TRIM, TurretPair.MAX_TRIM, "%+.3f")
     }
 
     override val setupHints = listOf(
@@ -44,6 +54,7 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
 
     private lateinit var settings: Settings
     private lateinit var servo: Servo
+    private lateinit var gang: ServoGang
     private var feedback: AnalogInput? = null
     private lateinit var key: String
     private var phase = Phase.PARK
@@ -61,6 +72,7 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
     private val target: Double get() = if (towardB) settings.positionB.value else settings.positionA.value
 
     override fun buildForm() {
+        Tunables.load() // paired defaults come from the Turret's saved mirror and trim
         settings = Settings()
     }
 
@@ -68,6 +80,15 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
         val named = settings.servo.selected ?: return "pick a servo."
         if (abs(settings.positionA.value - settings.positionB.value) < 0.02) return "positions A and B are the same."
         servo = named.device
+        val partner = settings.paired.selected?.device
+        if (partner === servo) return "the paired servo is the servo under test."
+        gang = ServoGang(hardwareMap.getAll(Servo::class.java))
+        if (partner != null) {
+            gang.selectPair(servo, partner, settings.mirrored.value, settings.trim.value)
+        } else {
+            gang.select(servo)
+        }
+        gang.arm()
         feedback = settings.feedback.selected?.device
         key = settings.key.selected.takeUnless { it == SERVO_NAME_OPTION } ?: named.name.substringBefore('/')
         return null
@@ -77,8 +98,10 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
         volts = feedback?.voltage ?: 0.0
     }
 
-    // Servos keep their last command; a paused trial is simply redone from park.
-    override fun zeroOutputs() = Unit
+    // Release (PWM off) on deadman release, abort, finish and stop; a paused trial is redone from park.
+    override fun zeroOutputs() {
+        if (::gang.isInitialized) gang.releaseAll()
+    }
 
     override fun onPause() {
         note = "PAUSED. Hold RIGHT BUMPER to continue."
@@ -99,7 +122,7 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
     /** Parks at the start of the next trial and waits long enough for any servo to arrive. */
     private fun enterPark() {
         phase = Phase.PARK
-        servo.position = if (towardB) settings.positionA.value else settings.positionB.value
+        gang.write(if (towardB) settings.positionA.value else settings.positionB.value)
         moveStart = now
         note = "Parking at the start position..."
     }
@@ -115,7 +138,7 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
     }
 
     private fun startMove() {
-        servo.position = target
+        gang.write(target)
         phase = Phase.MOVING
         moveStart = now
         startVolts = volts

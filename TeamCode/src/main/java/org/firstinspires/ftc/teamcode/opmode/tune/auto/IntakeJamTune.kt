@@ -8,6 +8,7 @@ import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.EncoderSource
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.LowPass
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.MotorGroup
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.Stats
+import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TunerKeys
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TelemetryMenu
 import kotlin.math.max
 
@@ -20,10 +21,10 @@ import kotlin.math.max
  * 3. STALL: the operator wedges the rollers (with POLLEN, hands clear), presses cross; the motor is
  *    powered into the stall for at most [STALL_MAX_SEC].
  *
- * Saves under `<prefix>.`: `jamCurrentA` (midway between the loaded 95th percentile and the stall
- * 10th percentile), `jamTimeSec` (longer than any loaded excursion above the threshold, and longer
- * than the stall detection latency), `startupIgnoreSec`, and the measured `freeCurrentA`,
- * `loadedCurrentA`, `stallCurrentA`.
+ * Saves the Intake's own keys ([TunerKeys]) in its units: `intake.jamThresholdAmps` (midway
+ * between the loaded 95th percentile and the stall 10th percentile), `intake.jamStallMs` (longer
+ * than any loaded excursion above the threshold, and longer than the stall detection latency) and
+ * `intake.jamBlankingMs` (start-up inrush to ignore). Free, loaded and stall medians are shown only.
  */
 @TeleOp(name = "Intake Jam Tune", group = "Tune")
 class IntakeJamTune : AutoTuneOpMode("Intake Jam Tune") {
@@ -36,7 +37,6 @@ class IntakeJamTune : AutoTuneOpMode("Intake Jam Tune") {
         val motor = form.device("Motor", hardwareMap, DcMotorEx::class.java)
         val reverse = form.toggle("Reverse", false)
         val power = form.number("Run power", 1.0, 0.05, -1.0, 1.0)
-        val prefix = form.choice("Key prefix", PREFIXES)
         val freeSec = form.number("Free run (s)", 3.0, 0.5, 1.0, 10.0, "%.1f")
         val abortCurrent = form.number("Abort current A", 20.0, 1.0, 3.0, 30.0, "%.0f")
     }
@@ -47,7 +47,6 @@ class IntakeJamTune : AutoTuneOpMode("Intake Jam Tune") {
 
     private lateinit var settings: Settings
     private lateinit var group: MotorGroup
-    private lateinit var prefix: String
     private var phase = Phase.FREE
 
     private val current = LowPass(CURRENT_FILTER_SEC)
@@ -66,7 +65,6 @@ class IntakeJamTune : AutoTuneOpMode("Intake Jam Tune") {
         group = MotorGroup(motor, null, settings.reverse.value, false, EncoderSource.PRIMARY)
         register(group)
         group.configure(ZeroPowerBehavior.BRAKE)
-        prefix = settings.prefix.selected
         safety.maxCurrentAmps = settings.abortCurrent.value
         return null
     }
@@ -152,12 +150,12 @@ class IntakeJamTune : AutoTuneOpMode("Intake Jam Tune") {
         val startupIgnore = (startup.lastOrNull { it.amps >= threshold }?.t ?: 0.0) + STARTUP_PAD_SEC
         val jamTime = maxOf(longestRunAbove(loaded, threshold) * LOADED_RUN_MARGIN, detectLatency + LATENCY_PAD_SEC, MIN_JAM_SEC)
 
-        results.put("$prefix.jamCurrentA", threshold)
-        results.put("$prefix.jamTimeSec", jamTime)
-        results.put("$prefix.startupIgnoreSec", startupIgnore)
-        results.put("$prefix.freeCurrentA", Stats.median(free))
-        results.put("$prefix.loadedCurrentA", Stats.median(loadedAmps))
-        results.put("$prefix.stallCurrentA", Stats.median(stallAmps))
+        results.put(TunerKeys.INTAKE_JAM_THRESHOLD_AMPS, threshold)
+        results.put(TunerKeys.INTAKE_JAM_STALL_MS, TunerKeys.secToMs(jamTime))
+        results.put(TunerKeys.INTAKE_JAM_BLANKING_MS, TunerKeys.secToMs(startupIgnore))
+        results.measured("free current A", Stats.median(free))
+        results.measured("loaded current A", Stats.median(loadedAmps))
+        results.measured("stall current A", Stats.median(stallAmps))
         finish(
             if (separable) "Done. Cross saves."
             else "WARNING: stall current overlaps loaded current; threshold is a guess. Check mechanics.",
@@ -190,8 +188,6 @@ class IntakeJamTune : AutoTuneOpMode("Intake Jam Tune") {
     }
 
     companion object {
-        val PREFIXES = listOf("intake", "transfer", "indexer")
-
         const val CURRENT_FILTER_SEC = 0.05
         const val SPINUP_BLANK_SEC = 0.5
         const val STARTUP_WINDOW_SEC = 1.0

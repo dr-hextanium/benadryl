@@ -20,6 +20,7 @@ import org.firstinspires.ftc.teamcode.auto.builder.BuilderScreen
 import org.firstinspires.ftc.teamcode.auto.builder.ConfigCodec
 import org.firstinspires.ftc.teamcode.auto.builder.MenuAction
 import org.firstinspires.ftc.teamcode.auto.builder.MenuState
+import org.firstinspires.ftc.teamcode.auto.builder.Preset
 import org.firstinspires.ftc.teamcode.control.TimeSource
 import org.firstinspires.ftc.teamcode.core.Devices
 import org.firstinspires.ftc.teamcode.core.Globals
@@ -76,7 +77,11 @@ class BuilderAuto : LinearOpMode() {
 
         // ---- Builder menu ----
         val loaded = ConfigCodec.decode(readSaved())
-        var state = MenuState(alliance = loaded.alliance, config = loaded.config)
+        var state = MenuState(
+            alliance = loaded.alliance,
+            config = loaded.config,
+            customSteps = loaded.config.steps.takeIf { loaded.config.preset == Preset.CUSTOM },
+        )
         val notes = (loaded.warnings + Robot.warnings.map { "!! $it" })
             .map { "<small><font color=\"#909090\">${it.replace("<", "&lt;")}</font></small>" }
 
@@ -88,38 +93,47 @@ class BuilderAuto : LinearOpMode() {
             if (state.locked && !wasLocked) save(state)
             screen.show(telemetry, state, clock.milliseconds().toLong(), notes)
         }
+        val alliance = state.alliance
+        val config = state.config
+        // Every exit path from here saves the HIVE state and (in Robot.stop) the pose.
+        tracker = autoHiveTracker(alliance)
         if (isStopRequested) {
-            Robot.stop()
+            // Stopped in INIT: nothing moved, so the HIVE is as it started.
+            try {
+                saveHive()
+            } finally {
+                Robot.stop()
+            }
             return
         }
 
-        // ---- START ----
-        save(state)
-        val alliance = state.alliance
-        val config = state.config
-        Globals.alliance = alliance
-        Globals.isAuto = true
-        val matchClock = ElapsedTime()
-        val time = TimeSource { matchClock.seconds() }
-        val start = AutoTargets.start(alliance, config.startPosition)
-        drive.relocalize(PathFactory.pose(start))
-        drive.start()
-        shooter.start()
-        feeder.start()
-        turret.start()
-        intake.start()
-
-        tracker = autoHiveTracker(alliance)
-        val mechanisms = AutoMechanisms(follower, drive, shooter, feeder, turret, intake)
-        val runner = PedroStepRunner(mechanisms, tracker!!, time, ::logLine)
-        val ctx = AutoContext(alliance, config.startPosition) { matchClock.seconds() }
-        val plan = AutoPlanCompiler.compile(config, runner, ctx)
-        Robot.scheduler.schedule(plan)
-        logLine("start ${alliance.name} ${config.startPosition.label}")
-
-        var lastTelemetryMs = -TELEMETRY_INTERVAL_MS
         var ended = false
         try {
+            // ---- START ----
+            save(state)
+            Globals.alliance = alliance
+            Globals.isAuto = true
+            val matchClock = ElapsedTime()
+            val time = TimeSource { matchClock.seconds() }
+            val start = AutoTargets.start(alliance, config.startPosition)
+            drive.relocalize(PathFactory.pose(start))
+            drive.start()
+            shooter.start()
+            feeder.start()
+            turret.start()
+            intake.start()
+            // One fresh read so the first scheduled step sees the relocalized pose, not stale INIT state.
+            Robot.clearBulkCache()
+            Robot.read()
+
+            val mechanisms = AutoMechanisms(follower, drive, shooter, feeder, turret, intake)
+            val runner = PedroStepRunner(mechanisms, tracker!!, time, ::logLine)
+            val ctx = AutoContext(alliance, config.startPosition) { matchClock.seconds() }
+            val plan = AutoPlanCompiler.compile(config, runner, ctx)
+            Robot.scheduler.schedule(plan)
+            logLine("start ${alliance.name} ${config.startPosition.label}")
+
+            var lastTelemetryMs = -TELEMETRY_INTERVAL_MS
             while (opModeIsActive()) {
                 Robot.clearBulkCache()
                 Robot.read()

@@ -104,6 +104,54 @@ class TunablesTest {
     }
 
     @Test
+    fun blankFileIsCorruptAndNeverOverwritten() {
+        file.parentFile!!.mkdirs()
+        file.writeText("  \n\t ")
+        registerAll()
+        assertNotNull(Tunables.load().error)
+        assertNull(Tunables.snapshot())
+        assertFalse(Tunables.save("launcher.kV", 0.9))
+        assertEquals("  \n\t ", file.readText())
+    }
+
+    @Test
+    fun saveKeepsBackupOfLastGoodFile() {
+        registerAll()
+        assertTrue(Tunables.save("launcher.kV", 0.9))
+        assertTrue(Tunables.save("launcher.ticks", 537))
+        val bak = File(file.path + ".bak")
+        assertTrue(bak.exists())
+        assertEquals(file.readText(), bak.readText())
+        assertFalse(File(file.path + ".tmp").exists())
+    }
+
+    @Test
+    fun corruptFileFallsBackToBackupOnLoad() {
+        registerAll()
+        assertTrue(Tunables.save(mapOf("launcher.kV" to 0.75, "launcher.ticks" to 99)))
+        file.writeText("")
+        Config.kV = 0.5
+        Config.ticks = 28
+        val report = Tunables.load()
+        assertNotNull(report.error)
+        assertTrue(report.error!!.contains("backup"))
+        assertEquals(0.75, Config.kV, 0.0)
+        assertEquals(99, Config.ticks)
+        // Still refuses to overwrite the corrupt file.
+        assertFalse(Tunables.save("launcher.kV", 0.1))
+        assertEquals("", file.readText())
+    }
+
+    @Test
+    fun writeAtomicallyReplacesContentAndLeavesNoTemp() {
+        val target = File(tmp.root, "a/b.json")
+        assertTrue(RobotFiles.writeAtomically(target, "one"))
+        assertTrue(RobotFiles.writeAtomically(target, "two"))
+        assertEquals("two", target.readText())
+        assertFalse(File(target.path + ".tmp").exists())
+    }
+
+    @Test
     fun saveMergesPreservesOtherKeysAndAppliesLive() {
         file.parentFile!!.mkdirs()
         file.writeText("""{"other.x": 3, "launcher.kV": 0.1}""")

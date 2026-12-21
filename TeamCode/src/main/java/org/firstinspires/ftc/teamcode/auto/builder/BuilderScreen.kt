@@ -103,7 +103,10 @@ class BuilderScreen(
                     "<font color=\"${allianceColor(state.alliance)}\">${state.alliance.name}</font>"
                 Section.START -> esc(config.startPosition.label)
                 Section.DELAY -> formatSec(config.startDelaySec)
-                Section.PRESET -> esc(config.preset.label)
+                Section.PRESET -> state.previewPreset?.takeIf { it != config.preset }?.let {
+                    "${esc(config.preset.label)} <font color=\"$AMBER\">&#8594; ${esc(it.label)}: " +
+                        "${esc(previewPlan(it, state))} (X applies)</font>"
+                } ?: esc(config.preset.label)
                 Section.STEPS -> "${config.steps.size} steps"
                 Section.REVIEW -> if (report.hasErrors) {
                     "<font color=\"$RED\">check warnings</font>"
@@ -111,6 +114,11 @@ class BuilderScreen(
                     "<font color=\"$GREEN\">X to lock</font>"
                 }
             }
+        }
+
+        private fun previewPlan(preset: Preset, state: MenuState): String {
+            val steps = if (preset == Preset.CUSTOM) state.customSteps ?: state.config.steps else Presets.stepsFor(preset)
+            return if (steps.isEmpty()) "(empty)" else steps.joinToString(" > ") { it.label }
         }
 
         private fun row(selected: Boolean, label: String, value: String): String =

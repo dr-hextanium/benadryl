@@ -178,6 +178,54 @@ class AutoPlannerTest {
         }
     }
 
+    @Test
+    fun segmentClippingKeepOutCornerBetweenSamplesIsRejected() {
+        val planner = AutoPlanner(Alliance.RED)
+        // Heading +y: footprint half-extents 9 (x) and 12 (y). The center line x + y = 77.2 cuts the
+        // grown HIVE corner by about 0.4 in, between the old fixed 24 samples.
+        val a = FieldPose(18.0, 59.2, PI / 2)
+        val b = FieldPose(58.0, 19.2, PI / 2)
+        val m = AutoTiming.keepOutMarginIn
+        val hive = FieldMap.hiveFrame
+        val missedBySamples = (0..24).none { k ->
+            val t = k / 24.0
+            val x = a.x + (b.x - a.x) * t
+            val y = a.y + (b.y - a.y) * t
+            x + 9.0 > hive.xMin - m && x - 9.0 < hive.xMax + m && y + 12.0 > hive.yMin - m && y - 12.0 < hive.yMax + m
+        }
+        assertTrue("test geometry must fall between samples", missedBySamples)
+        assertEquals("segment 0 hits a keep-out", planner.check(PlannedPath("clip", listOf(a, b))))
+    }
+
+    @Test
+    fun segmentGrazingKeepOutCornerOutsideIsAllowed() {
+        val planner = AutoPlanner(Alliance.RED)
+        // Same line moved 1 in outward: passes the grown corner without touching it.
+        assertNull(planner.check(PlannedPath("graze", listOf(FieldPose(18.0, 57.8, PI / 2), FieldPose(56.6, 19.2, PI / 2)))))
+    }
+
+    @Test
+    fun firstSegmentStartingInsideMarginMayNotGoDeeper() {
+        val planner = AutoPlanner(Alliance.RED)
+        // Front edge at y = 52.0: inside the 1 in HIVE margin, short of the frame itself.
+        val start = FieldPose(50.0, 40.0, PI / 2)
+        assertEquals("segment 0 hits a keep-out", planner.check(PlannedPath("in", listOf(start, FieldPose(50.0, 45.0, PI / 2)))))
+        assertNull(planner.check(PlannedPath("out", listOf(start, FieldPose(50.0, 30.0, PI / 2)))))
+        // Sliding along the face keeps the same depth: allowed.
+        assertNull(planner.check(PlannedPath("along", listOf(start, FieldPose(44.0, 40.0, PI / 2)))))
+        // Backing out then turning back in on a later segment is still checked.
+        val back = PlannedPath("back", listOf(start, FieldPose(50.0, 30.0, PI / 2), FieldPose(50.0, 41.0, PI / 2)))
+        assertEquals("segment 1 hits a keep-out", planner.check(back))
+    }
+
+    @Test
+    fun routeFromInsideMarginNeverEntersKeepOut() {
+        val planner = AutoPlanner(Alliance.RED)
+        val start = FieldPose(50.0, 40.0, PI / 2)
+        val path = planner.route("in", start, AutoTargets.park(Alliance.RED))
+        if (path != null) assertNull(planner.check(path))
+    }
+
     private fun assertRotated(red: FieldPose, blue: FieldPose) {
         val e = red.rotated()
         assertEquals(e.x, blue.x, 1e-9)

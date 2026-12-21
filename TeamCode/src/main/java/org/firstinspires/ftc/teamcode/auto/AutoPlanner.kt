@@ -142,12 +142,13 @@ object AutoTargets {
  * Routes tried, first safe one wins: direct; via the hub nearest the start; via the hub nearest
  * the goal; via both hubs. For each route the turn (if any) is tried on each segment in turn.
  *
- * Safety ([check]) on every sampled point of every segment, for the 24 x 18 in footprint:
+ * Safety ([check]) is exact per segment (no sampling), for the 24 x 18 in footprint:
  * - G402 via [SideGuard]: heading-aware on straight-heading segments; a turning segment is checked
  *   at the worst-case heading (any direction of turn, so Pedro's turn direction does not matter).
- * - HIVE frame feet and FLOWER footprints, grown by [AutoTiming.keepOutMarginIn]. On the first
- *   segment, keep-outs the robot already overlaps where it stands are not checked (it is where it
- *   is; the first segment is the straight wall exit).
+ * - HIVE frame feet and FLOWER footprints, grown by [AutoTiming.keepOutMarginIn], then by the
+ *   footprint's half-extents at the segment's heading (half-diagonal when turning); the center
+ *   segment is slab-tested against that rectangle. On the first segment, a keep-out the robot
+ *   already overlaps where it stands may only get shallower (never deeper) along the segment.
  * - Every waypoint after the first keeps the footprint inside the walls.
  */
 class AutoPlanner(val alliance: Alliance, val guard: SideGuard = SideGuard(alliance)) {
@@ -195,36 +196,78 @@ class AutoPlanner(val alliance: Alliance, val guard: SideGuard = SideGuard(allia
             val a = path.waypoints[s]
             val b = path.waypoints[s + 1]
             val turning = path.isTurning(s)
-            if (turning && !guard.isSegmentSafe(a.x, a.y, b.x, b.y)) return "segment $s turns too close to the center line"
-            for (k in 0..SAMPLES) {
-                val t = k.toDouble() / SAMPLES
-                val x = a.x + (b.x - a.x) * t
-                val y = a.y + (b.y - a.y) * t
-                val ex: Double
-                val ey: Double
-                if (turning) {
-                    ex = guard.maxExtent
-                    ey = guard.maxExtent
-                } else {
-                    if (!guard.isPoseSafe(x, y, a.headingRad)) return "segment $s crosses toward the opponent half"
-                    ex = xExtent(a.headingRad)
-                    ey = yExtent(a.headingRad)
+            val ex: Double
+            val ey: Double
+            if (turning) {
+                if (!guard.isSegmentSafe(a.x, a.y, b.x, b.y)) return "segment $s turns too close to the center line"
+                ex = guard.maxExtent
+                ey = guard.maxExtent
+            } else {
+                // Heading is constant and x is linear along the segment, so the endpoints bound it.
+                if (!guard.isPoseSafe(a.x, a.y, a.headingRad) || !guard.isPoseSafe(b.x, b.y, a.headingRad)) {
+                    return "segment $s crosses toward the opponent half"
                 }
-                if (s == 0 && k == 0) continue
-                for (r in keepOuts) {
-                    // The first segment may leave a keep-out margin the robot already starts in.
-                    if (s == 0 && overlaps(r, a.x, a.y, ex, ey)) continue
-                    if (overlaps(r, x, y, ex, ey)) {
-                        return "segment $s hits a keep-out"
-                    }
+                ex = xExtent(a.headingRad)
+                ey = yExtent(a.headingRad)
+            }
+            for (r in keepOuts) {
+                val grown = Rect(r.xMin - ex, r.xMax + ex, r.yMin - ey, r.yMax + ey)
+                if (s == 0 && depth(grown, a.x, a.y) > 0.0) {
+                    // Starts inside this keep-out's margin: it may only get shallower, never deeper.
+                    if (depthSlope(grown, a.x, a.y, b.x - a.x, b.y - a.y) > DEPTH_EPS) return "segment $s hits a keep-out"
+                } else if (segmentHitsOpenRect(grown, a.x, a.y, b.x, b.y)) {
+                    return "segment $s hits a keep-out"
                 }
             }
         }
         return null
     }
 
-    private fun overlaps(r: Rect, x: Double, y: Double, ex: Double, ey: Double): Boolean =
-        x + ex > r.xMin && x - ex < r.xMax && y + ey > r.yMin && y - ey < r.yMax
+    /** Penetration (in) of point (x, y) into [r]: the smallest distance to an edge; <= 0 is outside. */
+    private fun depth(r: Rect, x: Double, y: Double): Double =
+        min(min(x - r.xMin, r.xMax - x), min(y - r.yMin, r.yMax - y))
+
+    /**
+     * Rate of change of [depth] when moving from (x, y) along (dx, dy). Depth is a min of linear
+     * terms, so it is concave along a line: if it does not rise at the start it never rises.
+     */
+    private fun depthSlope(r: Rect, x: Double, y: Double, dx: Double, dy: Double): Double {
+        val terms = doubleArrayOf(x - r.xMin, r.xMax - x, y - r.yMin, r.yMax - y)
+        val slopes = doubleArrayOf(dx, -dx, dy, -dy)
+        val d = terms.minOrNull()!!
+        var slope = Double.POSITIVE_INFINITY
+        for (i in terms.indices) if (terms[i] <= d + DEPTH_EPS) slope = min(slope, slopes[i])
+        return slope
+    }
+
+    /**
+     * Exact slab test: true if the closed segment (x0, y0)-(x1, y1) passes through the open
+     * rectangle [r] (touching an edge is not a hit, matching the strict footprint overlap).
+     */
+    internal fun segmentHitsOpenRect(r: Rect, x0: Double, y0: Double, x1: Double, y1: Double): Boolean {
+        var lo = Double.NEGATIVE_INFINITY
+        var hi = Double.POSITIVE_INFINITY
+        val dx = x1 - x0
+        val dy = y1 - y0
+        if (dx == 0.0) {
+            if (x0 <= r.xMin || x0 >= r.xMax) return false
+        } else {
+            val ta = (r.xMin - x0) / dx
+            val tb = (r.xMax - x0) / dx
+            lo = max(lo, min(ta, tb))
+            hi = min(hi, max(ta, tb))
+        }
+        if (dy == 0.0) {
+            if (y0 <= r.yMin || y0 >= r.yMax) return false
+        } else {
+            val ta = (r.yMin - y0) / dy
+            val tb = (r.yMax - y0) / dy
+            lo = max(lo, min(ta, tb))
+            hi = min(hi, max(ta, tb))
+        }
+        // Open interval (lo, hi) of inside parameters must meet [0, 1].
+        return lo < hi && lo < 1.0 && hi > 0.0
+    }
 
     /** Smallest gap (in) from the footprint to any wall; negative when through a wall. */
     fun wallClearance(x: Double, y: Double, headingRad: Double): Double {
@@ -314,11 +357,13 @@ class AutoPlanner(val alliance: Alliance, val guard: SideGuard = SideGuard(allia
     private fun finite(p: FieldPose) = p.x.isFinite() && p.y.isFinite() && p.headingRad.isFinite()
 
     companion object {
-        const val SAMPLES = 24
         const val MIN_SEGMENT_IN = 0.5
 
         /** Wall exit distance: clears the FLOWER keep-out margin on the far and side walls. */
         const val EXIT_CLEARANCE_IN = 6.0
+
+        /** Tolerance (in) for depth ties and slopes, so float noise does not flag sliding along a face. */
+        private const val DEPTH_EPS = 1e-9
     }
 }
 

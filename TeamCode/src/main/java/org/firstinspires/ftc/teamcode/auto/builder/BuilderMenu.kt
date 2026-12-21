@@ -7,7 +7,10 @@ import org.firstinspires.ftc.teamcode.core.Alliance
  * calls [BuilderMenu.tick] every loop with the raw lock button state for the hold-to-unlock timer.
  *
  * Top level: Up/Down picks a section, Left/Right changes its value, Select advances (Steps: opens
- * the step editor, Review: locks). Step editor: Up/Down moves, Left/Right changes the step's
+ * the step editor, Review: locks). On Preset, Left/Right only previews ([MenuState.previewPreset]);
+ * Select applies the previewed preset, and leaving the section discards it, so browsing never
+ * destroys a plan. Hand-edited steps are kept in [MenuState.customSteps] and come back whenever
+ * the Custom preset is applied. Step editor: Up/Down moves, Left/Right changes the step's
  * parameter, Select cycles the step kind, Insert adds a step after the cursor, Delete removes,
  * Back leaves. Locked: every action is ignored; only holding the lock button for
  * [UNLOCK_HOLD_SEC] unlocks.
@@ -34,6 +37,10 @@ data class MenuState(
     val unlockArmed: Boolean = false,
     val unlockHoldStartSec: Double = Double.NaN,
     val unlockProgress: Double = 0.0,
+    /** Preset shown on the Preset row but not applied yet; null when none is pending. */
+    val previewPreset: Preset? = null,
+    /** Last hand-edited plan, restored when Custom is applied. Null until the first hand edit. */
+    val customSteps: List<AutoStep>? = null,
 )
 
 object BuilderMenu {
@@ -75,6 +82,7 @@ object BuilderMenu {
 
     private fun lock(state: MenuState): MenuState = state.copy(
         locked = true,
+        previewPreset = null,
         editingSteps = false,
         section = Section.REVIEW,
         unlockArmed = false,
@@ -83,8 +91,8 @@ object BuilderMenu {
     )
 
     private fun handleTop(state: MenuState, action: MenuAction): MenuState = when (action) {
-        MenuAction.UP -> state.copy(section = state.section.shift(-1))
-        MenuAction.DOWN -> state.copy(section = state.section.shift(1))
+        MenuAction.UP -> state.copy(section = state.section.shift(-1), previewPreset = null)
+        MenuAction.DOWN -> state.copy(section = state.section.shift(1), previewPreset = null)
         MenuAction.LEFT -> adjustSection(state, -1)
         MenuAction.RIGHT -> adjustSection(state, 1)
         MenuAction.SELECT -> when (state.section) {
@@ -93,6 +101,8 @@ object BuilderMenu {
                 stepCursor = state.stepCursor.coerceIn(0, maxOf(0, state.config.steps.size - 1)),
             )
             Section.REVIEW -> lock(state)
+            Section.PRESET -> state.previewPreset?.let { applyPreset(state, it) }
+                ?: state.copy(section = state.section.shift(1))
             else -> state.copy(section = state.section.shift(1))
         }
         else -> state
@@ -108,12 +118,7 @@ object BuilderMenu {
                     .coerceIn(0.0, AutoConfig.MAX_START_DELAY_SEC)
                 state.withConfig(config.copy(startDelaySec = delay))
             }
-            Section.PRESET -> {
-                val preset = config.preset.shift(dir)
-                state.withConfig(
-                    config.copy(preset = preset, steps = Presets.stepsFor(preset, config.steps)),
-                ).copy(stepCursor = 0)
-            }
+            Section.PRESET -> state.copy(previewPreset = (state.previewPreset ?: config.preset).shift(dir))
             Section.STEPS, Section.REVIEW -> state
         }
     }
@@ -166,11 +171,21 @@ object BuilderMenu {
         AutoStep.Park -> AutoStep.Wait(1.0)
     }
 
+    /** Apply [preset]: its steps, or the saved hand-edited steps for CUSTOM. */
+    private fun applyPreset(state: MenuState, preset: Preset): MenuState {
+        val steps = if (preset == Preset.CUSTOM) state.customSteps ?: state.config.steps else Presets.stepsFor(preset)
+        return state.copy(
+            config = state.config.copy(preset = preset, steps = steps),
+            previewPreset = null,
+            stepCursor = 0,
+        )
+    }
+
     private fun MenuState.withConfig(config: AutoConfig): MenuState = copy(config = config)
 
-    /** Any hand edit turns the plan into CUSTOM so a preset never overwrites it silently. */
+    /** Any hand edit turns the plan into CUSTOM and is remembered, so no preset can lose it. */
     private fun MenuState.withSteps(steps: List<AutoStep>, cursor: Int): MenuState =
-        copy(config = config.copy(preset = Preset.CUSTOM, steps = steps), stepCursor = cursor)
+        copy(config = config.copy(preset = Preset.CUSTOM, steps = steps), stepCursor = cursor, customSteps = steps)
 
     private fun <T> List<T>.replaced(index: Int, value: T): List<T> =
         toMutableList().apply { set(index, value) }

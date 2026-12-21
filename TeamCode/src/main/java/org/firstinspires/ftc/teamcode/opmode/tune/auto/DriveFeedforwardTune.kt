@@ -11,6 +11,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.AutoTuneOpMode
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.ConfigForm
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.Identification
+import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.PingPongTraverse
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.PowerVelocity
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.SettleDetector
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.sweepLevels
@@ -80,7 +81,8 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
     private var levelIndex = 0
     private var direction = 1.0
     private var traverses = 0
-    private var traverseStartTicks = 0.0
+    private val traverse = PingPongTraverse(0.0)
+    private var needOrigin = true
     private var traverseStart = 0.0
     private var recorded = false
     private var stopping = false
@@ -122,6 +124,8 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
         safety.maxCurrentAmps = settings.abortCurrent.value
         val low = minOf(settings.sweepMin.value, settings.sweepMax.value - 0.05)
         powers = sweepLevels(low, settings.sweepMax.value, settings.sweepSteps.intValue)
+        traverse.lengthTicks = settings.traverseTicks.value
+        needOrigin = true
         note = "Forward sweep first, then strafe."
         return null
     }
@@ -136,8 +140,9 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
     }
 
     override fun safetyFault(): String? {
-        val traveled = abs(axisTicks() - traverseStartTicks)
-        if (traveled > settings.traverseTicks.value * HARD_DISTANCE_FACTOR) return "traveled too far (%.0f ticks).".format(traveled)
+        if (!needOrigin && traverse.tooFar(axisTicks(), HARD_DISTANCE_FACTOR)) {
+            return "traveled too far (%.0f ticks from the start of this level).".format(abs(traverse.offset(axisTicks())))
+        }
         return safety.check(wheelVelocity.maxOf { abs(it) }, peakCurrent)
     }
 
@@ -166,6 +171,7 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
 
     override fun onResume() {
         note = "%s sweep.".format(axis.label)
+        // Settle again, but keep the level's origin: the leg still ends where it would have.
         beginStop()
     }
 
@@ -174,7 +180,10 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
             drive(0.0)
             if (now - stopStart < STOP_SEC) return
             stopping = false
-            traverseStartTicks = axisTicks()
+            if (needOrigin) {
+                traverse.startLevel(axisTicks())
+                needOrigin = false
+            }
             traverseStart = now
             recorded = false
             settle.restart(now)
@@ -183,8 +192,7 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
         drive(direction * power)
         val speed = axisSpeed()
         val settled = settle.update(speed, now, dt, bandOverride = SETTLE_BAND_FRACTION * abs(settle.value) + MIN_BAND)
-        val traveled = abs(axisTicks() - traverseStartTicks)
-        val done = traveled >= settings.traverseTicks.value
+        val done = traverse.done(axisTicks())
         if (!recorded && (settled || done)) {
             samples.getValue(axis).add(PowerVelocity(direction * power, settle.value))
             recorded = true
@@ -200,8 +208,10 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
     private fun endTraverse() {
         direction = -direction
         traverses++
+        if (traverses == 1) traverse.turnBack(axisTicks())
         if (traverses >= 2) {
             traverses = 0
+            needOrigin = true
             levelIndex++
             if (levelIndex >= powers.size) {
                 finishAxis()
@@ -228,7 +238,8 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
             axis = Axis.STRAFE
             levelIndex = 0
             direction = 1.0
-            traverseStartTicks = axisTicks()
+            traverses = 0
+            needOrigin = true
             pinpoint?.resetPosAndIMU()
             note = "Strafe sweep."
             beginStop()
@@ -251,7 +262,7 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
             ),
         )
         value("Speed (filtered)", "%.1f".format(settle.value))
-        value("Traverse ticks", "%.0f / %.0f".format(abs(axisTicks() - traverseStartTicks), settings.traverseTicks.value))
+        value("Ticks from level start", "%.0f / %.0f".format(abs(traverse.offset(axisTicks())), settings.traverseTicks.value))
         value("Peak motor current A", "%.1f".format(peakCurrent))
         value("Samples fwd / strafe", "${samples.getValue(Axis.FORWARD).size} / ${samples.getValue(Axis.STRAFE).size}")
     }

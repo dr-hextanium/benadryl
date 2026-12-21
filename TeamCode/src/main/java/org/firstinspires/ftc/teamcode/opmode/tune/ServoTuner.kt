@@ -5,18 +5,28 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp
 import com.qualcomm.robotcore.hardware.PwmControl
 import com.qualcomm.robotcore.hardware.Servo
 import com.qualcomm.robotcore.util.ElapsedTime
+import org.firstinspires.ftc.teamcode.core.Tunables
+import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TunerKeys
 import org.firstinspires.ftc.teamcode.opmode.tune.common.DevicePicker
 import org.firstinspires.ftc.teamcode.opmode.tune.common.MenuSelector
 import org.firstinspires.ftc.teamcode.opmode.tune.common.PadEdges
+import org.firstinspires.ftc.teamcode.opmode.tune.common.ServoGang
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TelemetryMenu
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TuningStore
+import org.firstinspires.ftc.teamcode.opmode.tune.common.TurretPair
 import kotlin.math.abs
 
 /**
  * Finds servo positions by hand and saves them as `"<servo>.<slot>"` in the tuning file.
  *
- * A servo is never commanded until the dpad first moves it, so selecting one does not make it jump.
+ * A servo is never commanded until the dpad first moves it after START, so selecting one does not
+ * make it jump, and nothing moves in INIT. Every servo that is not selected is PWM-disabled, so a
+ * ganged partner (the two turret servos) never fights the one being tuned; stop releases all.
  * Captured MIN and MAX let the tuner flip between both ends to check travel before saving.
+ *
+ * Turret PAIR mode (touchpad, when both turret servos are configured) drives both together with
+ * the Turret's mapping (mirror, then trim on the right servo). Cross in pair mode saves
+ * `turret.mirrored` and `turret.rightTrim`.
  */
 @TeleOp(name = "Servo Tuner", group = "Tune")
 class ServoTuner : OpMode() {
@@ -28,36 +38,60 @@ class ServoTuner : OpMode() {
     }
 
     private lateinit var servos: DevicePicker<Servo>
+    private lateinit var gang: ServoGang
+    private var pair: TurretPair? = null
+    private var paired = false
     private lateinit var pad: PadEdges
     private lateinit var menu: TelemetryMenu
     private val states = HashMap<Servo, ServoState>()
     private val stepSelector = MenuSelector(FINE_STEPS.size).apply { move(1) }
     private val slotSelector = MenuSelector(SLOTS.size)
     private var flipping = false
+    private var forceWrite = false
     private var flipToMax = false
     private val flipTimer = ElapsedTime()
 
     override fun init() {
+        Tunables.load() // the turret pair starts from the saved mirror and trim
         servos = DevicePicker(hardwareMap, Servo::class.java)
+        gang = ServoGang(servos.devices.map { it.device })
+        gang.releaseAll()
+        pair = TurretPair.find(servos.devices)
+        gang.select(servos.current?.device)
         pad = PadEdges(gamepad1)
         menu = TelemetryMenu(telemetry, "Servo Tuner", CONTROLS)
         for (named in servos.devices) states[named.device] = ServoState()
-        menu.flash(if (servos.isEmpty) "No servos in the active config" else "Servos stay still until the dpad moves them")
+        menu.flash(if (servos.isEmpty) "No servos in the active config" else "Nothing moves until START, then the dpad")
     }
 
-    override fun init_loop() = loop()
+    override fun init_loop() = update()
 
-    override fun loop() {
+    override fun start() {
+        gang.arm()
+    }
+
+    override fun loop() = update()
+
+    private fun update() {
         pad.update()
-        if (pad.leftStickLeft.pressed) select { servos.previous() }
-        if (pad.leftStickRight.pressed) select { servos.next() }
+        if (pad.leftStickLeft.pressed) select { paired = false; servos.previous() }
+        if (pad.leftStickRight.pressed) select { paired = false; servos.next() }
+        val p = pair
+        if (pad.touchpad.pressed) {
+            if (p == null) menu.flash("Pair mode needs both turret servos in the config") else select { paired = !paired }
+        }
         val selected = servos.current
         if (selected == null) {
             menu.render { line("No servos found. Check the Robot Configuration.") }
             return
         }
-        val servo = selected.device
+        val pairActive = paired && p != null
+        val servo = if (pairActive) p.left.device else selected.device
         val state = states.getValue(servo)
+        if (pairActive && updatePairMapping(p) && state.commanded != null) {
+            state.commanded = null
+            forceWrite = true // re-send so the new mirror or trim reaches the right servo
+        }
 
         if (pad.leftBumper.pressed) stepSelector.previous()
         if (pad.rightBumper.pressed) stepSelector.next()
@@ -72,33 +106,52 @@ class ServoTuner : OpMode() {
             else -> 0.0
         }
         if (nudge != 0.0) {
-            flipping = false
-            state.target = (state.target + nudge).coerceIn(0.0, 1.0)
+            if (!gang.armed) {
+                menu.flash("Press START first: servos never move in INIT")
+            } else {
+                flipping = false
+                state.target = (state.target + nudge).coerceIn(0.0, 1.0)
+            }
         }
 
         if (pad.square.pressed) state.min = state.target.also { menu.flash("MIN captured: %.3f".format(it)) }
         if (pad.triangle.pressed) state.max = state.target.also { menu.flash("MAX captured: %.3f".format(it)) }
-        if (pad.leftStickButton.pressed) toggleFlip(state)
+        if (pad.leftStickButton.pressed) {
+            if (gang.armed) toggleFlip(state) else menu.flash("Press START first: servos never move in INIT")
+        }
         if (flipping) updateFlip(state)
 
         val pwm = servo as? PwmControl
-        if (pad.options.pressed) togglePwm(pwm)
+        if (pad.options.pressed) togglePwm(pwm, state)
         if (pad.share.pressed) toggleRange(pwm)
 
         if (pad.cross.pressed) {
-            val key = "${selected.key}.${SLOTS[slotSelector.index]}"
-            menu.flash(TuningStore.put(key, state.target).message)
+            if (pairActive) {
+                menu.flash(
+                    TuningStore.putAll(mapOf(TunerKeys.TURRET_MIRRORED to p.mirrored, TunerKeys.TURRET_RIGHT_TRIM to p.trim)).message,
+                )
+            } else {
+                val key = "${selected.key}.${SLOTS[slotSelector.index]}"
+                menu.flash(TuningStore.put(key, state.target).message)
+            }
         }
 
-        if (state.commanded != null || nudge != 0.0 || flipping) writeIfChanged(servo, state)
+        if (state.commanded != null || nudge != 0.0 || flipping || forceWrite) writeIfChanged(state)
+        forceWrite = false
 
         menu.render {
-            value("Servo", "${selected.name}  (${servos.position()})")
+            if (pairActive) {
+                value("Servo", p.label)
+                value("Mirrored / right trim", "%s / %+.3f".format(if (p.mirrored) "yes" else "no", p.trim))
+            } else {
+                value("Servo", "${selected.name}  (${servos.position()})")
+            }
+            value("Motion", if (gang.armed) "armed" else "INIT: no motion until START")
             value("Port", "${servo.portNumber} @ ${servo.controller.connectionInfo}")
             value("Target", "%.3f".format(state.target))
             value("Commanded", state.commanded?.let { "%.3f".format(it) } ?: "not yet (press dpad)")
             value("Fine / coarse step", "%.3f / %.3f".format(fine, fine * COARSE_FACTOR))
-            value("Save slot", SLOTS[slotSelector.index])
+            value("Save slot", if (pairActive) "turret.mirrored + turret.rightTrim" else SLOTS[slotSelector.index])
             value("MIN / MAX", "${state.min?.let { "%.3f".format(it) } ?: "-"} / ${state.max?.let { "%.3f".format(it) } ?: "-"}")
             value("Flip MIN<->MAX", if (flipping) "ON" else "off")
             value("PWM", pwmLabel(pwm))
@@ -106,18 +159,39 @@ class ServoTuner : OpMode() {
         }
     }
 
-    /** Puts every servo back on the default range so the next opmode sees normal behavior. */
+    /** Puts every servo back on the default range, then releases all (PWM off) so nothing fights. */
     override fun stop() {
+        flipping = false
         for (named in servos.devices) {
             val pwm = named.device as? PwmControl ?: continue
             pwm.pwmRange = PwmControl.PwmRange.defaultRange
-            pwm.setPwmEnable()
         }
+        gang.releaseAll()
     }
 
     private inline fun select(change: () -> Unit) {
         flipping = false
         change()
+        val p = pair
+        if (paired && p != null) {
+            gang.selectPair(p.left.device, p.right.device, p.mirrored, p.trim)
+        } else {
+            gang.select(servos.current?.device)
+        }
+        // The selection was limp (or is newly paired): nothing is commanded until the dpad moves it.
+        for (state in states.values) state.commanded = null
+    }
+
+    /** Pair controls: R stick press toggles mirror, LT/RT trim. True when the mapping changed. */
+    private fun updatePairMapping(p: TurretPair): Boolean {
+        when {
+            pad.rightStickButton.pressed -> p.mirrored = !p.mirrored
+            pad.leftTrigger.pressed -> p.nudgeTrim(-TurretPair.TRIM_STEP)
+            pad.rightTrigger.pressed -> p.nudgeTrim(TurretPair.TRIM_STEP)
+            else -> return false
+        }
+        gang.setPairMapping(p.mirrored, p.trim)
+        return true
     }
 
     private fun toggleFlip(state: ServoState) {
@@ -142,19 +216,25 @@ class ServoTuner : OpMode() {
         state.target = (if (flipToMax) state.max else state.min) ?: state.target
     }
 
-    private fun writeIfChanged(servo: Servo, state: ServoState) {
+    private fun writeIfChanged(state: ServoState) {
         val last = state.commanded
         if (last != null && abs(last - state.target) < WRITE_EPSILON) return
-        servo.position = state.target
-        state.commanded = state.target
+        if (gang.write(state.target)) state.commanded = state.target
     }
 
-    private fun togglePwm(pwm: PwmControl?) {
+    /** Options: release the selection (PWM off). The next dpad move re-enables and commands it. */
+    private fun togglePwm(pwm: PwmControl?, state: ServoState) {
         if (pwm == null) {
             menu.flash("This servo does not expose PWM control")
             return
         }
-        if (pwm.isPwmEnabled) pwm.setPwmDisable() else pwm.setPwmEnable()
+        if (state.commanded == null) {
+            menu.flash("Already released: move the dpad to command it")
+            return
+        }
+        flipping = false
+        gang.releaseAll()
+        state.commanded = null
     }
 
     private fun toggleRange(pwm: PwmControl?) {
@@ -191,7 +271,9 @@ class ServoTuner : OpMode() {
             "circle: next save slot   cross: SAVE to slot",
             "square: capture MIN   triangle: capture MAX",
             "L stick press: flip MIN<->MAX on/off",
-            "options: PWM on/off   share: PWM 600-2400 / 500-2500",
+            "options: release (PWM off)   share: PWM 600-2400 / 500-2500",
+            "touchpad: turret PAIR mode (both together)",
+            "pair: R stick press mirror, LT/RT trim, cross saves mirror + trim",
         )
     }
 }
