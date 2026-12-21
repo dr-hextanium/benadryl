@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.auto
 
 import com.bylazar.configurables.annotations.Configurable
+import org.firstinspires.ftc.teamcode.auto.builder.StepTimes
 import org.firstinspires.ftc.teamcode.core.Tunables
 
 /**
@@ -126,12 +127,8 @@ object AutoPaths {
 /** Auto step timing, path-end gates and safety margins. Keys `autoTiming.<name>`. */
 @Configurable
 object AutoTiming {
-    // Per-step timeouts (s). A step that runs out is cut and the plan moves on.
-    @JvmField var leaveTimeoutSec = 3.5
-    @JvmField var shootDriveTimeoutSec = 4.0
-    @JvmField var shootFeedTimeoutSec = 3.5
-    @JvmField var collectTimeoutSec = 6.0
-    @JvmField var parkTimeoutSec = 6.0
+    // Per-step deadlines live in auto/builder StepTimes (one source for the runner and the builder
+    // budget); their keys stay `autoTiming.<name>` and are registered below.
 
     /** Seconds kept back at the end of AUTO so Park never runs past 30 s. */
     @JvmField var parkEndMarginSec = 0.3
@@ -142,8 +139,6 @@ object AutoTiming {
     /** Feed only below this robot speed (in/s) and turn rate (deg/s). */
     @JvmField var shootMaxSpeedInPerSec = 3.0
     @JvmField var shootMaxTurnDegPerSec = 20.0
-    /** After the last shot, wait this long for HiveTracker to confirm the TIP. */
-    @JvmField var tipConfirmSec = 1.5
     /** Auto HiveTracker: a counted TIP with no vision flips the tracked CELL after this delay. */
     @JvmField var countFlipDelaySec = 0.8
 
@@ -175,11 +170,11 @@ object AutoTiming {
 
     init {
         listOf(
-            "leaveTimeoutSec" to ::leaveTimeoutSec, "shootDriveTimeoutSec" to ::shootDriveTimeoutSec,
-            "shootFeedTimeoutSec" to ::shootFeedTimeoutSec, "collectTimeoutSec" to ::collectTimeoutSec,
-            "parkTimeoutSec" to ::parkTimeoutSec, "parkEndMarginSec" to ::parkEndMarginSec,
+            "leaveTimeoutSec" to StepTimes::leaveTimeoutSec, "shootDriveTimeoutSec" to StepTimes::shootDriveTimeoutSec,
+            "shootFeedTimeoutSec" to StepTimes::shootFeedTimeoutSec, "collectTimeoutSec" to StepTimes::collectTimeoutSec,
+            "parkTimeoutSec" to StepTimes::parkTimeoutSec, "parkEndMarginSec" to ::parkEndMarginSec,
             "shootMaxSpeedInPerSec" to ::shootMaxSpeedInPerSec, "shootMaxTurnDegPerSec" to ::shootMaxTurnDegPerSec,
-            "tipConfirmSec" to ::tipConfirmSec, "countFlipDelaySec" to ::countFlipDelaySec,
+            "tipConfirmSec" to StepTimes::tipConfirmSec, "countFlipDelaySec" to ::countFlipDelaySec,
             "travelMaxPower" to ::travelMaxPower, "collectMaxPower" to ::collectMaxPower, "parkMaxPower" to ::parkMaxPower,
             "arrivePosTolIn" to ::arrivePosTolIn, "arriveHeadingTolDeg" to ::arriveHeadingTolDeg,
             "arriveSpeedTolInPerSec" to ::arriveSpeedTolInPerSec, "arriveTurnTolDegPerSec" to ::arriveTurnTolDegPerSec,

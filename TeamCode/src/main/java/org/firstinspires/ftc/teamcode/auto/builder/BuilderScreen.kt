@@ -135,7 +135,8 @@ class BuilderScreen(
                 else -> GREEN
             }
             return "<tt><font color=\"$c\">${progressBar(fraction, BAR_CELLS)}</font></tt> " +
-                "${formatSec(report.totalSec)} / ${formatSec(report.budgetSec)}"
+                "${formatSec(report.totalSec)} / ${formatSec(report.budgetSec)}" +
+                " <font color=\"$GREY\">(max ${formatSec(report.worstCaseSec)})</font>"
         }
 
         private fun progressBar(fraction: Double, cells: Int): String {

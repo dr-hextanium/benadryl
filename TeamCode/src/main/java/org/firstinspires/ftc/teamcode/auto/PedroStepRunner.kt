@@ -84,7 +84,7 @@ class PedroStepRunner(
             "Leave", f, planner, { AutoTargets.leave(ctx.alliance, ctx.startPosition) }, { AutoTiming.travelMaxPower },
             clock, planner::isOffWall, m.drive,
         )
-        return step("Leave", { AutoTiming.leaveTimeoutSec }, listOf(drive))
+        return step("Leave", { StepTimes.worstCase(AutoStep.Leave) }, listOf(drive))
     }
 
     private fun park(planner: AutoPlanner, ctx: AutoContext): Command {
@@ -95,7 +95,7 @@ class PedroStepRunner(
         )
         val timeout = {
             val left = StepTimes.autoLengthSec - ctx.elapsed() - AutoTiming.parkEndMarginSec
-            minOf(AutoTiming.parkTimeoutSec, left)
+            minOf(StepTimes.worstCase(AutoStep.Park), left)
         }
         return step("Park", timeout, listOf(drive))
     }
@@ -114,7 +114,7 @@ class PedroStepRunner(
                 { AutoTiming.collectMaxPower }, clock, null, m.drive,
             ),
         )
-        return step(label, { AutoTiming.collectTimeoutSec }, phases) { intake.stop() }
+        return step(label, { StepTimes.collectTimeoutSec }, phases) { intake.stop() }
     }
 
     private fun shoot(label: String, planner: AutoPlanner, ctx: AutoContext, target: HiveTarget, shots: Int): Command {
@@ -130,8 +130,7 @@ class PedroStepRunner(
             ShootPhase(f, m, tracker, aim, shots, clock),
             ConfirmTip(tracker, clock, log, label),
         )
-        val drivePlusFeed = { AutoTiming.shootDriveTimeoutSec + AutoTiming.shootFeedTimeoutSec + AutoTiming.tipConfirmSec }
-        return step(label, drivePlusFeed, phases) {
+        return step(label, { StepTimes.shootTimeoutSec }, phases) {
             m.feeder.close()
             shooter.stopShot()
             m.turret.requestedMode = TurretMode.FIXED
@@ -253,7 +252,7 @@ class ShootPhase(
     private fun Health.unusable(): Boolean = this == Health.ABSENT || this == Health.FAULT || this == Health.DISABLED
 }
 
-/** After shooting, wait up to [AutoTiming.tipConfirmSec] for the tracker to flip (a confirmed TIP). */
+/** After shooting, wait up to [StepTimes.tipConfirmSec] for the tracker to flip (a confirmed TIP). */
 class ConfirmTip(
     private val tracker: HiveTracker,
     private val clock: TimeSource,
@@ -278,7 +277,7 @@ class ConfirmTip(
         if (tracker.flips > flipsAtStart) {
             waiting = false
             log("$label: TIP confirmed (${tracker.source}), ${tracker.upRole} up")
-        } else if (now - startSec >= AutoTiming.tipConfirmSec) {
+        } else if (now - startSec >= StepTimes.tipConfirmSec) {
             waiting = false
             log("$label: TIP not confirmed")
         }
