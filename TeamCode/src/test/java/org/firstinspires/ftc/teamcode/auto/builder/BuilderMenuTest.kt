@@ -27,11 +27,44 @@ class BuilderMenuTest {
     }
 
     @Test
-    fun changingPresetReplacesSteps() {
+    fun presetLeftRightOnlyPreviewsAndSelectApplies() {
         val s = MenuState(section = Section.PRESET, config = AutoConfig(preset = Preset.LEAVE_PARK, steps = Presets.leavePark()))
-        val next = s.press(MenuAction.RIGHT)
-        assertEquals(Preset.PRELOAD_TIP_PARK, next.config.preset)
-        assertEquals(Presets.preloadTipPark(), next.config.steps)
+        val previewed = s.press(MenuAction.RIGHT)
+        assertEquals(Preset.PRELOAD_TIP_PARK, previewed.previewPreset)
+        assertEquals(Preset.LEAVE_PARK, previewed.config.preset)
+        assertEquals(Presets.leavePark(), previewed.config.steps)
+        val applied = previewed.press(MenuAction.SELECT)
+        assertEquals(Preset.PRELOAD_TIP_PARK, applied.config.preset)
+        assertEquals(Presets.preloadTipPark(), applied.config.steps)
+        assertEquals(null, applied.previewPreset)
+        assertEquals(Section.PRESET, applied.section)
+    }
+
+    @Test
+    fun leavingPresetSectionDiscardsPreview() {
+        val s = MenuState(section = Section.PRESET).press(MenuAction.RIGHT, MenuAction.DOWN)
+        assertEquals(null, s.previewPreset)
+        assertEquals(Preset.LEAVE_PARK, s.config.preset)
+        assertEquals(Presets.leavePark(), s.config.steps)
+    }
+
+    @Test
+    fun customStepsSurvivePresetBrowsingAndAreRestored() {
+        // Hand-edit: insert a wait, making the plan CUSTOM.
+        var s = MenuState(section = Section.STEPS).press(MenuAction.SELECT, MenuAction.INSERT, MenuAction.BACK)
+        val custom = s.config.steps
+        assertEquals(Preset.CUSTOM, s.config.preset)
+        // Browse presets without applying: nothing lost.
+        s = s.press(MenuAction.UP, MenuAction.RIGHT, MenuAction.RIGHT, MenuAction.LEFT, MenuAction.DOWN)
+        assertEquals(custom, s.config.steps)
+        // Apply another preset, then go back to CUSTOM: the hand-edited steps return.
+        s = s.press(MenuAction.UP, MenuAction.RIGHT, MenuAction.SELECT)
+        assertTrue(s.config.preset != Preset.CUSTOM)
+        assertTrue(s.config.steps != custom)
+        while (s.previewPreset != Preset.CUSTOM) s = s.press(MenuAction.RIGHT)
+        s = s.press(MenuAction.SELECT)
+        assertEquals(Preset.CUSTOM, s.config.preset)
+        assertEquals(custom, s.config.steps)
     }
 
     @Test

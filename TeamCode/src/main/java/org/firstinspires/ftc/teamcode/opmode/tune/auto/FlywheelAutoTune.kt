@@ -12,25 +12,29 @@ import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.MotorGroup
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.PowerVelocity
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.SettleDetector
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TimedVelocity
+import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TunerKeys
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.sweepLevels
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TelemetryMenu
+import org.firstinspires.ftc.teamcode.subsystem.FlywheelMath
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Self-tuner for a flywheel of one or two paired motors. Single direction only: power is clamped
- * to 0..1. Results, saved under `<prefix>.`:
+ * Self-tuner for the shooter flywheel (one or two paired motors). Single direction only: power is
+ * clamped to 0..1. Motors run in FLOAT, as the Shooter runs them. Results are saved under the
+ * Shooter's own keys ([TunerKeys]) in its units (per flywheel rpm), measured in encoder ticks/s:
  *
  * 1. FEEDFORWARD: from rest, a step at the tau power gives the time constant (rise toward its own
- *    measured plateau); then a power sweep records settled speeds. A one-direction line gives `kS`,
- *    `kV`; `kA = tau * kV`. Also `maxTps`, the highest speed actually measured.
- * 2. `kP` by first-order pole placement (closed loop [closedLoopSpeedup] times faster than open loop).
+ *    measured plateau); then a power sweep records settled speeds. A one-direction line gives
+ *    `shooter.kS`, `shooter.kV`; `shooter.kA = tau * kV`. The highest measured speed is shown only.
+ * 2. `shooter.kP` by first-order pole placement (closed loop [CLOSED_LOOP_SPEEDUP] times faster).
  * 3. Optional CURRENT KNEE: spin-ups from rest under a real `CurrentLimiter` for a sweep of limits;
- *    the knee of (limit, time to 85% of max) is `spinupCurrentLimitA`, floored above the running
- *    current so it can never starve the wheel at speed.
- * 4. Optional RECOVERY: holds a target with the tuned FF+P law, brakes for a moment to simulate a
- *    shot, and measures the dip (`recoveryDipFrac`) and time back into a 2% band (`recoverySec`).
+ *    the knee of (limit, time to 85% of max) is `shooter.spinUpCurrentLimitAmps`, floored above
+ *    the running current so it can never starve the wheel at speed.
+ * 4. Optional RECOVERY (shown, not saved): holds a target with the tuned FF+P law, cuts power and
+ *    lets the wheel coast down by the simulated shot dip, then measures the dip and the time back
+ *    into a 2% band.
  *
  * Safety: hold-to-run, overspeed (rated motor free speed x margin, or the form value), filtered
  * overcurrent, wrong-direction and encoder-disagreement aborts, per-level timeouts.
@@ -46,7 +50,6 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
         val reverseA = form.toggle("Reverse A", false)
         val reverseB = form.toggle("Reverse B", true)
         val encoder = form.choice("Encoder", EncoderSource.labels)
-        val prefix = form.choice("Key prefix", PREFIXES)
         val sweepMin = form.number("Sweep min power", 0.25, 0.05, 0.05, 0.9)
         val sweepMax = form.number("Sweep max power", 1.0, 0.05, 0.1, 1.0)
         val sweepSteps = form.number("Sweep steps", 6.0, 1.0, 2.0, 12.0, "%.0f")
@@ -59,7 +62,8 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
         val kneeSteps = form.number("Knee steps", 6.0, 1.0, 3.0, 10.0, "%.0f")
         val recovery = form.toggle("Shot recovery test", true)
         val recoveryTarget = form.number("Recovery target (x max)", 0.8, 0.05, 0.3, 0.95)
-        val shotSec = form.number("Simulated shot (s)", 0.12, 0.02, 0.04, 0.5)
+        val shotDipRpm = form.number("Simulated shot dip (flywheel rpm)", 300.0, 50.0, 50.0, 1500.0, "%.0f")
+        val shotMaxSec = form.number("Max coast for the dip (s)", 1.5, 0.1, 0.2, 5.0, "%.1f")
         val trials = form.number("Recovery trials", 3.0, 1.0, 1.0, 10.0, "%.0f")
     }
 
@@ -71,7 +75,6 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
     )
 
     private lateinit var group: MotorGroup
-    private lateinit var prefix: String
     private var phase = Phase.TAU
 
     private val settle = SettleDetector(SETTLE_BAND_TPS, SETTLE_DWELL_SEC, SETTLE_MIN_CLIMB_SEC, SETTLE_FILTER_SEC)
@@ -124,8 +127,8 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
         if (b == null && source != EncoderSource.PRIMARY) return "encoder ${source.label} needs a motor B."
         group = MotorGroup(a, b, settings.reverseA.value, settings.reverseB.value, source)
         register(group)
-        group.configure(ZeroPowerBehavior.BRAKE)
-        prefix = settings.prefix.selected
+        // FLOAT like the Shooter: BRAKE would make spin-down and recovery behave unlike a match.
+        group.configure(ZeroPowerBehavior.FLOAT)
 
         safety.maxSpeed = settings.overspeed.value.takeIf { it > 0.0 }
             ?: (group.ratedMaxTicksPerSecond(DEFAULT_RATED_TPS) * OVERSPEED_MARGIN)
@@ -247,16 +250,14 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
         }
         kS = fit.kS
         kV = fit.kV
-        results.put("$prefix.kS", kS)
-        results.put("$prefix.kV", kV)
-        results.put("$prefix.maxTps", maxSteadyTps)
-        results.put("$prefix.reversedA", settings.reverseA.value)
-        if (settings.motorB.selected != null) results.put("$prefix.reversedB", settings.reverseB.value)
+        results.put(TunerKeys.SHOOTER_KS, kS)
+        results.put(TunerKeys.SHOOTER_KV, TunerKeys.perTpsToPerFlywheelRpm(kV))
+        results.measured("max flywheel rpm", FlywheelMath.rpmFromTicksPerSec(maxSteadyTps))
         if (tau > 0.0 && tauR2 >= MIN_TAU_R2 && kV > 0.0) {
             val kA = tau * kV
-            results.put("$prefix.kA", kA)
+            results.put(TunerKeys.SHOOTER_KA, TunerKeys.perTpsToPerFlywheelRpm(kA))
             Identification.velocityGain(kV, kA, tau / CLOSED_LOOP_SPEEDUP)
-                .onSuccess { kP = it.kP; results.put("$prefix.kP", kP) }
+                .onSuccess { kP = it.kP; results.put(TunerKeys.SHOOTER_KP, TunerKeys.perTpsToPerFlywheelRpm(kP)) }
                 .onFailure { note = "kP placement failed: ${it.message}" }
         } else {
             note = "tau R2 %.2f below %.2f; kA and kP not saved.".format(tauR2, MIN_TAU_R2)
@@ -279,6 +280,7 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
     private fun stepKneeSpindown() {
         group.setPower(0.0)
         if (velocity > SPINDOWN_TPS && now - phaseStart < SPINDOWN_TIMEOUT_SEC) return
+        if (velocity > SPINDOWN_TPS) note = "Coast-down timed out at %.0f TPS; that knee point starts fast.".format(velocity)
         phase = Phase.KNEE_SPINUP
         phaseStart = now
         limiter.limitAmps = kneeLimits[kneeIndex]
@@ -301,7 +303,7 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
         Identification.knee(kneePoints)
             .onSuccess { knee ->
                 spinupLimit = max(knee.x, runningCurrent * RUNNING_CURRENT_MARGIN)
-                results.put("$prefix.spinupCurrentLimitA", spinupLimit)
+                results.put(TunerKeys.SHOOTER_SPINUP_CURRENT_LIMIT_AMPS, spinupLimit)
                 if (!knee.wellDefined) note = "No clear knee; using the highest limit. Widen the knee range."
             }
             .onFailure { note = "Knee search failed (${it.message}); no current limit saved." }
@@ -338,9 +340,11 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
     }
 
     private fun stepRecoveryShot() {
-        group.setPower(0.0) // BRAKE zero power is the simulated load.
+        // Simulated shot: cut power and coast (FLOAT) until the wheel has dipped like a real shot.
+        group.setPower(0.0)
         dipTps = min(dipTps, velocity)
-        if (now - shotStart < settings.shotSec.value) return
+        val dipped = targetTps - velocity >= FlywheelMath.ticksPerSecFromRpm(settings.shotDipRpm.value)
+        if (!dipped && now - shotStart < settings.shotMaxSec.value) return
         phase = Phase.RECOVERY_RETURN
         bandEntry = Double.NaN
         limiter.reset()
@@ -362,8 +366,8 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
             settle.restart(now)
             return
         }
-        results.put("$prefix.recoverySec", recoveryTimes.average())
-        results.put("$prefix.recoveryDipFrac", dips.average())
+        results.measured("recovery s", recoveryTimes.average())
+        results.measured("recovery dip fraction", dips.average())
         finish("Done. Cross saves.")
     }
 
@@ -391,8 +395,6 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
     }
 
     companion object {
-        val PREFIXES = listOf("launcher", "flywheel", "intake", "transfer")
-
         const val DEFAULT_RATED_TPS = 2800.0
         const val OVERSPEED_MARGIN = 1.15
         const val WRONG_WAY_TPS = 150.0
@@ -413,7 +415,8 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
 
         const val KNEE_REFERENCE_FRACTION = 0.85
         const val SPINDOWN_TPS = 150.0
-        const val SPINDOWN_TIMEOUT_SEC = 8.0
+        /** FLOAT coast-down from full speed is slow; long enough to reach rest on a typical wheel. */
+        const val SPINDOWN_TIMEOUT_SEC = 20.0
         const val SPINUP_TIMEOUT_SEC = 8.0
         const val RUNNING_CURRENT_MARGIN = 1.2
 

@@ -23,10 +23,12 @@ import kotlin.reflect.KMutableProperty0
  *   `opmode/tune` store. Unknown keys are kept, so values for code that is not loaded survive.
  * - Values load whenever they become available: [load] applies to every registered key, and a key
  *   registered after [load] gets its stored value at registration.
- * - Nothing here throws during init. A missing file means defaults; a corrupt file means defaults
- *   plus an error in the [LoadReport]. [save] refuses to overwrite a file it cannot parse.
- * - Writes are read-modify-write through a temp file and a rename, so a power cut mid-write
- *   leaves the previous file intact.
+ * - Nothing here throws during init. A missing file means defaults; a corrupt file (including an
+ *   empty or blank one) means an error in the [LoadReport] and the values from the `.bak` copy of
+ *   the last good write, or defaults if there is none. [save] refuses to overwrite a file it
+ *   cannot parse.
+ * - Writes are read-modify-write through a temp file, fsync and a rename, so a power cut mid-write
+ *   leaves the previous file intact. Every good write also refreshes the `.bak` copy.
  *
  * Not for the hot loop: every call here may touch the filesystem or allocate.
  */
@@ -95,10 +97,23 @@ object Tunables {
     /** Read [file] and apply every stored value to its registered property. Never throws. */
     @Synchronized
     fun load(): LoadReport {
+        var error: String? = null
         val parsed = try {
-            readFile()
+            if (!file.exists() && backupFile.exists()) {
+                error = "${file.path}: missing, loaded backup ${backupFile.name}"
+                parse(backupFile)
+            } else {
+                readFile()
+            }
         } catch (e: Exception) {
-            return LoadReport(0, stored.size, emptyList(), "${file.path}: ${e.message}")
+            val backup = try {
+                if (backupFile.exists()) parse(backupFile) else null
+            } catch (ignored: Exception) {
+                null
+            }
+            if (backup == null) return LoadReport(0, stored.size, emptyList(), "${file.path}: ${e.message}")
+            error = "${file.path}: ${e.message}; loaded backup ${backupFile.name}"
+            backup
         }
         stored.clear()
         stored.putAll(parsed)
@@ -109,7 +124,7 @@ object Tunables {
             val entry = entries[key] ?: continue
             if (entry.apply(value)) applied++ else rejected.add(key)
         }
-        return LoadReport(applied, stored.size, rejected, null)
+        return LoadReport(applied, stored.size, rejected, error)
     }
 
     fun save(key: String, value: Double): Boolean = store(key, value)
@@ -199,15 +214,34 @@ object Tunables {
         } catch (e: Exception) {
             return false // refuse to clobber a file we cannot parse
         }
+        if (!file.exists()) {
+            // Lost main file (cut between delete and rename): keep the backup's values.
+            try {
+                if (backupFile.exists()) merged.putAll(parse(backupFile))
+            } catch (ignored: Exception) {
+            }
+        }
         merged.putAll(updates)
-        if (!RobotFiles.writeAtomically(file, FlatJson.write(merged))) return false
+        val text = FlatJson.write(merged)
+        if (!RobotFiles.writeAtomically(file, text)) return false
+        RobotFiles.writeAtomically(backupFile, text) // best effort: the main file is already good
         stored.clear()
         stored.putAll(merged)
         return true
     }
 
-    private fun readFile(): LinkedHashMap<String, Any> =
-        if (file.exists()) file.readText().let { if (it.isBlank()) LinkedHashMap() else FlatJson.parse(it) } else LinkedHashMap()
+    /** Copy of the last good write, used by [load] when [file] is missing or corrupt. */
+    private val backupFile: File get() = File(file.path + ".bak")
+
+    /** Parsed [file]; empty when it does not exist. Throws when it exists but is blank or bad. */
+    private fun readFile(): LinkedHashMap<String, Any> = if (file.exists()) parse(file) else LinkedHashMap()
+
+    private fun parse(f: File): LinkedHashMap<String, Any> {
+        val text = f.readText()
+        // A blank file is what a power cut before fsync leaves behind: corrupt, not "no values".
+        require(text.isNotBlank()) { "file is empty" }
+        return FlatJson.parse(text)
+    }
 
     private fun requireKey(key: String) {
         require(KEY_PATTERN.matches(key)) { "Tunable key must look like subsystem.name, was '$key'" }
