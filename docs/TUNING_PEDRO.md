@@ -1,22 +1,35 @@
-# Pedro tuning checklist (Pedro 2.1.2, predictive braking)
+# Pedro tuning checklist (Pedro 3.0.2, Foresight, AutoTune)
 
-All tuners are in the Driver Station OpMode **Pedro Tuning** (group "Pedro"). Pick the tuner with the dpad, then press start. Turn the auto timer off. Pressing A at the end of a tuner saves its result to `tuning.json`. Every OpMode loads that file at init, so you never copy numbers by hand. Every constant, with its tuning notes, is in `pedroPathing/Constants.kt`. You can edit them live in Panels during the Manual and Tests tuners.
+Tuning runs in a browser through AutoTune (`com.pedropathing:tuning:1.0.3`). Connect a laptop to the robot's Wi-Fi and open **http://192.168.43.1:10158**. The four procedures are listed there, numbered in the order to run them. Each one starts its own temporary "Pedro Tuning" OpMode, so leave the Driver Station alone while a procedure runs, apart from Stop. On the Driver Station, the **Pedro Tuning (AutoTune)** OpMode (group "Pedro") shows the URL and whether the Foresight values are tuned.
 
-Before you start, use a fresh battery and competition wheels on real tiles, with every mechanism mounted (final weight). Keep the robot still while a tuner initializes, because the Pinpoint resets for 300 ms.
+Each procedure loads `tuning.json` when it starts. When it finishes, it saves its results to `tuning.json` and lists them under "tuning.json" on the results panel. Every OpMode loads that file at init. The panel also shows generated Java config code. You do not need to paste it, because `pedroPathing/Constants.kt` reads the saved keys (`pedro.*`, `fl.reversed` and so on).
 
-1. **Motor directions.** Run **Motor Direction Wizard** (group Tune) with the wheels off the ground. Answer for fl, fr, bl and br. Pedro reads the saved `fl.reversed` and the other keys.
-2. **Mass.** Weigh the robot in kg and set `massKg` in Constants.kt. It has no effect while centripetal scaling is 0, but keep it accurate.
-3. **Pinpoint directions.** Run Localization > **Localization Test**. Push the robot forward, and x must go up. Push it left, and y must go up. If either is wrong, flip `forwardEncoderReversed` or `strafeEncoderReversed` in Constants.kt.
-4. **Pod offsets.** Run Localization > **Offsets Tuner**. It zeroes the offsets on its own. Press start, turn the robot exactly 180 degrees in place, and press A. Check the result against CAD: strafePodX -5.69, forwardPodY +2.52.
-5. **Verify localization.** In Localization Test, spin 10 times in place. x and y should drift by less than about 1 in. Then push the robot 96 in along a tape measure. If the reading is off by a ratio, set `customEncoderResolutionTicksPerMm` in Constants.kt to `old * reported / actual`. The Forward, Lateral and Turn tuners are optional on Pinpoint.
-6. **Top speed.** Run Automatic > **Forward Velocity** and then **Lateral Velocity**, 3 times each, and save a typical value with A. The predictive braking follower does not use these values. They give you realistic path speeds and are needed for PIDF mode.
-7. **Heading.** Run Manual > **Heading Tuner**. Twist the robot and raise `headingP` until it snaps back without oscillating. Then add `headingD` for damping. Keep `headingF` at or below 0.02. Leave the secondary heading PIDF off unless you tune it, and never set its P far below the primary's. Press A to save.
-8. **Braking model.** Run Automatic > **Predictive Braking Tuner** with 4-5 ft clear in front and behind. Heading drift and the nose lifting are normal. Press A to save kLinear and kQuadratic.
-9. **brakingKP.** Run Tests > **Line**. Raise `brakingKP` in Panels until the robot jitters at the stop, then back off about 20%. Typical values are 0.05 to 0.3. Press A to save.
-10. **Hold.** At the end of Line, shove the robot. If the hold is weak, raise `holdPointTranslationalScaling` and `holdPointHeadingScaling` toward 1.0. If it jitters or the motors get hot, lower them. Press A in Line to save.
-11. **Validate.** Run **Triangle** and then **Circle**. Then run the real autos and mark the landing spots with tape. If stops come up long or short when the battery is at match voltage, redo steps 8 and 9.
-12. **Loop time.** Run **Loop Benchmark** (group Util). If the drive loop is over budget, set `motorCachingThreshold` back to 0.01.
+Before you start:
+- Use a fresh battery. Foresight has no voltage compensation, so its values are only valid at the voltage you tuned at. Tune and play matches on charged batteries.
+- Use competition wheels on real tiles, with every mechanism mounted (final weight).
+- Clear 6 ft in every direction. Keep a hand on Stop. If the robot drives away, AutoTune stops the step and names the cause.
+- Keep the robot still while a step initializes. The Pinpoint resets for 500 ms.
 
-Values set live in Panels are lost on restart unless you save them. Every tuner saves its own values with A. Steps 2, 3 and 5 are Kotlin edits. For any other value, put the final number into the Kotlin default in Constants.kt.
+Until step 3 has saved its results (`pedro.foresightTuned`), the Foresight numbers are another robot's. Every auto path is capped at half of top speed (`untunedMaxPathSpeed`). Do not run real autos before step 3.
 
-The Zero Power Acceleration, Translational, Drive and Centripetal tuners apply only if you switch `usePredictiveBraking` off (PIDF mode, docs/PEDRO.md 3.1).
+1. **Mecanum.** Each wheel spins in turn. Answer whether it spun forward or reversed. The answers are saved as `fl.reversed`, `fr.reversed`, `bl.reversed` and `br.reversed`. These are the same keys the Motor Direction Wizard writes, so DirectMecanum uses them too.
+2. **Pinpoint.** Keep the name `pinpoint` and the pod type **SWING_ARM**.
+   - Push the robot forward, then stop. Push it left, then stop. This finds the pod directions.
+   - Offsets: AUTOMATIC spins the robot in place for 5 s, and MANUAL means you turn it 180 deg by hand.
+   - Check the saved offsets against CAD: `forwardPodY` about +2.52 and `strafePodX` about -5.69. Issue #185 was a tuner bug that reversed the strafe pod, so check the strafe sign carefully.
+   - Then run **4. Tests > Odometry Test**: every line must say Good. Then run **Localization Test** and push the robot 96 in along a tape measure. If the distance reads off by a ratio, set `customEncoderResolutionTicksPerMm` in Constants.kt to `13.26291 * reported / actual`.
+3. **Foresight** (15 to 25 min). The steps run in this order: heading braking, heading tuner, forward and strafe top speed, forward and strafe deceleration, forward and strafe braking, forward and strafe translational. Accept the default distances unless the space is short; braking needs at least 15 in. Run it 2 to 3 times and keep a typical run, because each run overwrites the saved values. This step sets `pedro.foresightTuned`.
+4. **Tests.**
+   - **Hold Test**: push the robot. Its push resistance is clamped to `maxBrakingPower`, 0.2 (PEDRO.md 8.2 item 4).
+   - **Line Test**, 48 in, and **Curve Test**.
+   - **Interpolation Test**: the 3.x heading-piecewise part is replaced with a linear heading (#207).
+   - Then run the real autos 10 times from full speed and mark the landing spots with tape. The target is under 1 in and under 3 deg.
+5. **Per-path polish**, in Constants.kt or Panels:
+   - If stops overshoot, set `brakeAggression` slightly under 1.
+   - If the robot fights hard at the end, raise `maxBrakingPower` with care, because it heats the hub.
+   - The end constraints (velocity 2.0, translational 0.5, heading 0.03, timeout 100 ms) are already loosened. The auto gates on measured pose and speed (AutoTiming arrive*), not on `isBusy()`.
+6. **Loop time.** Run **Loop Benchmark** (group Util). If the drive loop is over budget, set `motorCachingThreshold` back to 0.01.
+
+Re-run step 3 after any change to mass, wheels or battery type, and before an event on a match-charged battery.
+
+Panels note (issue #188): with `tuning` on the classpath, some teams saw Panels `@Configurable` edits stop applying. The first day on the robot, change one value in Panels, for example `drive.slowScale`, and confirm that it takes effect. If it does not, Panels edits cannot be trusted. Put values in tuning.json or Constants.kt instead. Alternatively, move tuning into a separate Quickstart project (PEDRO.md 8.5, option B).

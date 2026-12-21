@@ -139,7 +139,7 @@ dependencies { implementation 'com.github.Eeshwar-Krishnan:PhotonFTC:v3.0.3-ALPH
 ## Compatibility
 
 - SDK 12.0: items 1-6 use only public API (`LynxModule`, `DcMotorEx`, `Telemetry`, SDK Pinpoint driver, verified present in Hardware-12.0.0). Photon (item 10) is unverified.
-- Pedro Pathing: the project doc says "latest 2.x". The Pedro releases page shows v3.0.2 as latest (v3.0.0 introduced Foresight, new Path API, PoseFactory) and v2.1.2 as the last 2.x. Pick one before writing `pedroPathing/` code; this file's advice is the same for both. I could not fetch the Quickstart gradle lines (404). Copy the dependency and repository lines from the Quickstart of the chosen version rather than from memory.
+- Pedro Pathing: biobuzz runs 3.0.2 (docs/PEDRO.md 8.7). Its `PinpointLocalizer` uses the SDK `GoBildaPinpointDriver` and reads exactly the six registers the narrowed bulk-read scope keeps (Constants.narrowPinpointRead). Note: 3.x Foresight allocates a debug HashMap and a few small objects per update; not avoidable from team code.
 - Pedro caches motor writes under 0.01 (`CachedMotor`, per PR #281). Do not double-wrap drive motors.
 
 ## Adopt now (in order)
