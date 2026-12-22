@@ -123,3 +123,38 @@ Not reliable: the assembly mass properties carry no real mass data (materials ar
 8. **Intake stopper servo:** confirm it is a gate that holds POLLEN before the shooter, and its open and closed positions.
 9. **Sensors:** any plans for a color or distance sensor or beam break to count held POLLEN (for the G407 4-element limit)? None are in the CAD.
 10. **Hubs:** confirm 1 Control Hub plus 1 Expansion Hub, and which motors and servos go on which hub (shooter and drive motors on the Control Hub are best for loop time).
+
+## Follow-up measurements (Dec 21)
+
+Method: Onshape REST API from the signed-in page. Sketch geometry from the Master part studio ("new new shooter", "Depollinator", "Intake Path"), the "Final?" shooter part studio, and Full Robot occurrence transforms. The intake part studio frame maps to the assembly as y_asm = y_master + 8.49 in, z_asm = z_master + 5.48 in (floor), checked by solving each rotating part's fixed point. Master z is height above the floor (flywheel axle sketch 14.29 in, assembly 14.36 in above the floor).
+
+### 1. Shooter launch angle (fixed hood)
+- The fixed hood is the **"Front Guide"** part in the "Final?" part studio, not the unused "Hood" in "Shooter Parts". Its inner face is a straight line at **57.7 deg above horizontal**. The sketch's 30 deg dimension reads as about 30 deg from vertical, so the design intent is about 60 deg.
+- The ball (2.8 in) is drawn at release with its center 15 deg below the flywheel center (the 15 deg dimension). There the flywheel tangent is 74.9 deg, but the ball center is constrained to the hood line. It leaves flywheel contact just past this point and leaves the hood top about 0.4 in later.
+- **Launch elevation: about 58 deg (+/- 3 deg) above horizontal.** Confidence: medium-high (geometry exact, release dynamics estimated).
+- **Exit height** (ball center): 13.6 in above the floor at flywheel release, about 14.0 in where it leaves the hood.
+- **Compression:** about 6 mm (0.24 in) total at the pinch (flywheel surface to hood face 2.56 in vs a 2.8 in ball). About 3 mm at the drawn release (1.3 mm on the wheel, 1.7 mm on the hood).
+- Feed: a 1 in roller at the back of the chute pushes the ball (sitting at the turret center, 10.7 in master z) up into the flywheel and hood gap. A "Back Guide" part sits behind it.
+- Implication: with a fixed ~58 deg launch, only flywheel speed varies with distance. At typical ranges the ball comes down steeply into the CELL; the distance to RPM table has to be measured.
+
+### 2. Depollinator
+- The arms **pivot on the front intake roller shaft** (master (y 6.4, z 3.67): 3.67 in above the floor, assembly y 14.89). The arms are 1:1 belt-driven from the servos at master (2.16, 7.34) with 16T HTD5 pulleys.
+- The arm tip carries a 12 in wide bar (the 64 mm standoffs between the arms, which are what the earlier ~19.5 in front-length reading came from). It has a flat foot about 2.4 in long and 0.44 in thick.
+- **Sketch pose = deployed:** the foot sits on the floor (bottom 0.06 in) about 4.1 in in front of the pivot (assembly y ~19.0), arm angle -38 deg. Arm reach is 5.15 in.
+- **CAD assembly pose:** rotated 20.3 deg up from deployed, with the foot about 1.5 to 2.1 in off the floor and the tip at assembly y ~19.8.
+- **Purpose (inferred, medium):** a low, thin floor rake in front of the intake roller. A foot under 0.5 in tall fits into a FLOWER's 3.55 in bottom retrieval opening (G418 allows POLLEN removal only from the bottom), and it can sweep POLLEN back toward the roller it pivots on. "Depollinator" means taking POLLEN out of FLOWERS.
+- **Stow:** the 100 deg sketch dimension reads as the swing. Rotating 100 deg up from deployed puts the tip at assembly y ~17.3, which makes the start length about 18.3 in (rear wheel rollers at -1.03): **0.3 in over the 18 in cube.** About **105 to 110 deg** up from deployed brings the tip to y 16.5 to 17.0 and the length to about 17.5 in, which fits. The front roller (front at y 15.9) then limits the length.
+- Max reach when horizontal: y 20.0, so the robot is about 21.1 in long. That is within the 24 in expansion limit (R105).
+
+### 3. Intake stopper
+- Fixed-point solve on its Full Robot transform puts the stopper's rotation axis at master (y -3.06, z 4.44): assembly y 5.43, 4.44 in above the floor, at the back of the intake.
+- That is at the bend where the ball path turns from the forward ramp into the vertical chute that lifts the ball to the turret center (the path runs (1.98, 3.13) -> (-0.24, 4.83) -> (-1.39, 6.78) -> up to (-1.39, 9.89)).
+- **Role (inferred, low-medium):** a gate that holds POLLEN in the intake ramp before it enters the vertical lift, metering balls into the turret and flywheel. In the CAD pose it is rotated -17.8 deg from its modeled orientation. Open and closed angles are not dimensioned, so set them with the ServoTuner.
+
+### 4. Start configuration (18 in cube)
+- Only the Depollinator has to fold. Stow it at least about 105 deg up from the floor (deployed) pose. Everything else fits: width 13.6 in, height 16.3 in, length without the Depollinator about 16.9 in (front roller y 15.9 to rear rollers -1.03).
+- Two loose shims in Full Robot (at y -11.6 and -15.6) inflate the assembly bounding box. They are not real geometry.
+
+### 5. Intake
+- **Floor pickup only, at the front, full width** (front roller on a 335 mm shaft). The ball path starts on a floor ramp at master y 6.03 (assembly 14.5) and climbs under four 1.89 in compliant rollers and two 1.38 in back rollers to the turret center.
+- The front roller bottom is 2.69 in above the floor vs a 2.8 in ball: 0.11 in (about 2.8 mm) squeeze at entry, before wheel compliance. Ground clearance variable: 10 mm.
