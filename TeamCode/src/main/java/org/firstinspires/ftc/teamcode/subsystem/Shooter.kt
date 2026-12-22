@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.hardware.DcMotorSimple
 import com.qualcomm.robotcore.hardware.HardwareMap
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.control.CurrentLimiter
+import org.firstinspires.ftc.teamcode.control.ShotEnvelope
 import org.firstinspires.ftc.teamcode.control.ShotTable
 import org.firstinspires.ftc.teamcode.control.TimeSource
 import org.firstinspires.ftc.teamcode.core.Devices
@@ -39,8 +40,9 @@ object ShooterConfig {
     @JvmField var farRpm = 3400.0
     /** Idle speed while "idle" is on and no shot is requested. 0 = coast. */
     @JvmField var idleRpm = 1200.0
-    @JvmField var idleEnabled = false
-    /** Idle cap while the battery is low. 0 = no idle on a low battery. */
+    /** Owner: idle on by default (shorter spin-up). Teleop also follows TeleopConfig.idleBetweenShots. */
+    @JvmField var idleEnabled = true
+    /** Idle cap while the battery is low. 0 (default) = idle turns off on a low battery. */
     @JvmField var lowBatteryIdleRpm = 0.0
 
     // Readiness and shot detection
@@ -52,15 +54,17 @@ object ShooterConfig {
     @JvmField var shotDipRpm = 200.0
     @JvmField var shotMinIntervalMs = 150.0
 
-    // Distance -> rpm table (placeholder points, inches -> rpm). Unused slots: distance <= 0.
-    @JvmField var lutD0 = 24.0
-    @JvmField var lutRpm0 = 2400.0
-    @JvmField var lutD1 = 48.0
-    @JvmField var lutRpm1 = 2800.0
-    @JvmField var lutD2 = 72.0
-    @JvmField var lutRpm2 = 3200.0
-    @JvmField var lutD3 = 96.0
-    @JvmField var lutRpm3 = 3500.0
+    // Distance -> rpm table (measured points, inches -> flywheel rpm). Unused slots: distance <= 0.
+    // While every slot is unused, the table is seeded from the physics model (ShotEnvelope, keys
+    // `shot.*`) across the legal envelope, so the first real captures replace the whole seed.
+    @JvmField var lutD0 = 0.0
+    @JvmField var lutRpm0 = 0.0
+    @JvmField var lutD1 = 0.0
+    @JvmField var lutRpm1 = 0.0
+    @JvmField var lutD2 = 0.0
+    @JvmField var lutRpm2 = 0.0
+    @JvmField var lutD3 = 0.0
+    @JvmField var lutRpm3 = 0.0
     @JvmField var lutD4 = 0.0
     @JvmField var lutRpm4 = 0.0
     @JvmField var lutD5 = 0.0
@@ -160,6 +164,16 @@ object ShooterConfig {
         Tunables.register("shooter.minReadyRpm", ::minReadyRpm)
         Tunables.register("shooter.shotDipRpm", ::shotDipRpm)
         Tunables.register("shooter.shotMinIntervalMs", ::shotMinIntervalMs)
+        with(ShotEnvelope.model) {
+            Tunables.register("shot.launchAngleDeg", ::launchAngleDeg)
+            Tunables.register("shot.exitHeightIn", ::exitHeightIn)
+            Tunables.register("shot.targetHeightIn", ::targetHeightIn)
+            Tunables.register("shot.wheelDiameterMm", ::wheelDiameterMm)
+            Tunables.register("shot.slipEfficiency", ::slipEfficiency)
+            Tunables.register("shot.minEntryDeg", ::minEntryDeg)
+            Tunables.register("shot.maxEntryDeg", ::maxEntryDeg)
+            Tunables.register("shot.maxRpm", ::maxRpm)
+        }
         Tunables.register("shooter.lutD0", ::lutD0)
         Tunables.register("shooter.lutRpm0", ::lutRpm0)
         Tunables.register("shooter.lutD1", ::lutD1)
@@ -238,13 +252,20 @@ object ShooterConfig {
         into.recoverLoops = sensorRecoverLoops
     }
 
-    /** Placeholder-aware table from the lut slots. Allocates: call at init or on a tuner apply. */
+    /**
+     * Table from the lut slots, or the physics seed ([ShotEnvelope]) while no slot is set.
+     * Allocates: call at init or on a tuner apply.
+     */
     fun buildShotTable(): ShotTable {
         val table = ShotTable()
         val ds = doubleArrayOf(lutD0, lutD1, lutD2, lutD3, lutD4, lutD5)
         val rs = doubleArrayOf(lutRpm0, lutRpm1, lutRpm2, lutRpm3, lutRpm4, lutRpm5)
         for (i in ds.indices) {
             if (ds[i] > 0.0 && rs[i] > 0.0 && ds[i].isFinite() && rs[i].isFinite()) table.capture(ds[i], rs[i], 0.0)
+        }
+        if (table.isEmpty) {
+            val n = ShotEnvelope.model.seed(ds, rs)
+            for (i in 0 until n) if (rs[i].isFinite() && rs[i] > 0.0) table.capture(ds[i], rs[i], 0.0)
         }
         return table
     }

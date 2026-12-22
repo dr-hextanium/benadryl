@@ -68,16 +68,17 @@ Override buttons (with L1 or R1 held):
 | Dpad down | Drive | robot-centric |
 | Dpad left | Vision | no relocalization |
 
-## Feedback (rumble and LED)
+## Feedback (rumble and gamepad lightbar; the robot has no LEDs)
 
 | Event | When |
 | --- | --- |
 | SHOT_READY | R2 held and the wheel just reached speed (once per arrival) |
 | SHOT_FIRED | Each counted shot |
 | INTAKE_JAM | Jam auto-reverse gave up |
-| FALLBACK_ENGAGED | A subsystem fell back, or automation toggled |
+| TURRET_JAM | Turret feedback says it stopped short of its command (holds, then retries) |
+| FALLBACK_ENGAGED | A subsystem fell back (including turret feedback lost, once), or automation toggled |
 | TIME_60 / TIME_20 | 60 s and 20 s of teleop left |
-| LOW_BATTERY | Battery sagged low (once per match; idle speed capped, intake power scaled) |
+| LOW_BATTERY | Battery sagged low (once per match; flywheel idle off, intake power scaled) |
 | HEADING_RESET / LOCALIZATION_RESET | R3 / L3 confirm (automatic vision corrections are silent) |
 
 Every event has a cooldown and priority (`feedback/`), so nothing spams.

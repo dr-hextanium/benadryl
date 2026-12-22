@@ -34,7 +34,7 @@ Robot: Benadryl. FTC 2026-27 BIOBUZZ. Competition 2027-01-16. Robot is built in 
 - `core/` ISubsystem (reset/read/update/write), Robot singleton, Globals (alliance, pose handoff auto->teleop), LoopTimer, OpModeBase template, Tunables persistence.
 - `core/io/` cached hardware wrappers: CachedMotor, CachedServo (skip redundant writes).
 - `input/` PS4 gamepad layer: named buttons, edge detection, trigger thresholds, hold timers.
-- `feedback/` LED + rumble feedback bus: debounced, priority-based, never spams.
+- `feedback/` gamepad lightbar + rumble feedback bus (no robot LEDs): debounced, priority-based, never spams.
 - `control/` pure, hardware-free math (ported from jimmy-2), unit-testable.
 - `subsystem/` Drive, Intake, Launcher, Turret, etc. (after CAD is known).
 - `command/<subsystem>/` FTCLib commands.

@@ -2,7 +2,6 @@ package org.firstinspires.ftc.teamcode.opmode.auto
 
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode
-import com.qualcomm.robotcore.hardware.Servo
 import com.qualcomm.robotcore.util.ElapsedTime
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.auto.AutoMechanisms
@@ -22,9 +21,7 @@ import org.firstinspires.ftc.teamcode.auto.builder.MenuAction
 import org.firstinspires.ftc.teamcode.auto.builder.MenuState
 import org.firstinspires.ftc.teamcode.auto.builder.Preset
 import org.firstinspires.ftc.teamcode.control.TimeSource
-import org.firstinspires.ftc.teamcode.core.Devices
 import org.firstinspires.ftc.teamcode.core.Globals
-import org.firstinspires.ftc.teamcode.core.HardwareNames
 import org.firstinspires.ftc.teamcode.core.Robot
 import org.firstinspires.ftc.teamcode.core.RobotFiles
 import org.firstinspires.ftc.teamcode.core.Tunables
@@ -70,8 +67,7 @@ class BuilderAuto : LinearOpMode() {
         Robot.register(drive, shooter, feeder, turret, intake)
         Robot.reset()
         tunables.error?.let { Robot.warn("tuning.json: $it") }
-        val light = Devices.optional(hardwareMap, Servo::class.java, HardwareNames.Lights.LED)
-        Feedback.attach(gamepad1, light?.let { IndicatorLights.goBilda(it) })
+        Feedback.attach(gamepad1, IndicatorLights.fromConfig(hardwareMap))
         val follower = drive.follower?.let { f -> PedroPathFollower(f) { drive.poseValid } }
         if (follower == null) Robot.warn("no drive: every motion step will abort")
 

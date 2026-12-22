@@ -8,6 +8,9 @@ import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.control.TimeSource
 import org.firstinspires.ftc.teamcode.core.Devices
 import org.firstinspires.ftc.teamcode.core.HardwareNames
+import org.firstinspires.ftc.teamcode.core.Robot
+import org.firstinspires.ftc.teamcode.feedback.Feedback
+import org.firstinspires.ftc.teamcode.feedback.FeedbackEvent
 import org.firstinspires.ftc.teamcode.core.ISubsystem
 import org.firstinspires.ftc.teamcode.core.Tunables
 import org.firstinspires.ftc.teamcode.core.io.AnalogEncoder
@@ -19,8 +22,10 @@ import kotlin.math.abs
 object TurretConfig {
     /** Turret degrees per servo degree (CAD 1.1478). */
     @JvmField var ratio = TurretMapping.CAD_RATIO
-    /** Programmed Axon range, servo degrees: 180 or 355 (unknown until the robot exists). */
+    /** Programmed Axon range, servo degrees (owner: 355). Configure the servos as ServoFullRange (500-2500 us). */
     @JvmField var servoRangeDeg = 355.0
+    /** Servo degrees actually commanded, centered in the range, so the servo never hits its ends (owner: 350). */
+    @JvmField var usableServoDeg = 350.0
     /** Servo position at turret 0 (facing robot forward). */
     @JvmField var centerPosition = 0.5
     @JvmField var inverted = false
@@ -29,8 +34,12 @@ object TurretConfig {
     /** Trim added to every right-servo position, to remove gear-mesh fight between the two. */
     @JvmField var rightTrim = 0.0
 
-    @JvmField var softMinDeg = -150.0
-    @JvmField var softMaxDeg = 150.0
+    /**
+     * Extra turret limits (cable wrap). No cable limit for now (owner), so they default wider than
+     * the usable servo travel (+/-200.9) and do nothing until tuned.
+     */
+    @JvmField var softMinDeg = -TurretMapping.OPEN_SOFT_LIMIT_DEG
+    @JvmField var softMaxDeg = TurretMapping.OPEN_SOFT_LIMIT_DEG
 
     /** FIXED mode angle. */
     @JvmField var fixedDeg = 0.0
@@ -44,19 +53,39 @@ object TurretConfig {
     /** AIM target older than this falls back to FIXED. */
     @JvmField var aimStaleMs = 250.0
 
-    // Optional Axon analog feedback (only if the wire is connected to an analog port)
-    @JvmField var analogEnabled = false
+    // Axon analog feedback (owner: wired). Falls back to open loop on its own if it is not.
+    @JvmField var analogEnabled = true
     @JvmField var analogMaxVoltage = 3.3
     /** Servo-degree reading at turret 0. */
     @JvmField var analogZeroServoDeg = 180.0
     @JvmField var analogInverted = false
-    /** Estimate vs feedback disagreement that, held for [analogMismatchMs], rejects the sensor. */
-    @JvmField var analogMismatchDeg = 15.0
+    /**
+     * With trusted feedback: aim-ready means measured within this of the goal, and the same band
+     * decides tracking and jams (one tolerance, so an offset can never leave the turret stuck
+     * not-ready without the sensor being rejected).
+     */
+    @JvmField var analogToleranceDeg = 5.0
+    /** Reading this close to 0 V or the rail, while the command predicts otherwise, is a dead signal. */
+    @JvmField var analogRailMarginV = 0.03
+    /** NaN or rail reading held this long rejects the sensor. */
+    @JvmField var analogInvalidMs = 250.0
+    /** Command moved more than [analogFrozenMoveDeg] with the voltage unchanged (within [analogFrozenEpsV]) for this long: dead. */
+    @JvmField var analogFrozenMs = 400.0
+    @JvmField var analogFrozenMoveDeg = 10.0
+    @JvmField var analogFrozenEpsV = 0.002
+    /** Settled but the reading never agreed with the command for this long: implausible, use open loop. */
     @JvmField var analogMismatchMs = 500.0
+    /** Settled, reading tracked before, now beyond [analogToleranceDeg] for this long: jammed. */
+    @JvmField var jamMs = 300.0
+    /** On a jam, hold the measured angle (stop pushing) this long, then retry. */
+    @JvmField var jamHoldMs = 750.0
+    /** Jams in a row that never get back on target before the feedback is rejected (open loop). */
+    @JvmField var maxJams = 3
 
     init {
         Tunables.register("turret.ratio", ::ratio)
         Tunables.register("turret.servoRangeDeg", ::servoRangeDeg)
+        Tunables.register("turret.usableServoDeg", ::usableServoDeg)
         Tunables.register("turret.centerPosition", ::centerPosition)
         Tunables.register("turret.inverted", ::inverted)
         Tunables.register("turret.mirrored", ::mirrored)
@@ -73,14 +102,60 @@ object TurretConfig {
         Tunables.register("turret.analogMaxVoltage", ::analogMaxVoltage)
         Tunables.register("turret.analogZeroServoDeg", ::analogZeroServoDeg)
         Tunables.register("turret.analogInverted", ::analogInverted)
-        Tunables.register("turret.analogMismatchDeg", ::analogMismatchDeg)
+        Tunables.register("turret.analogToleranceDeg", ::analogToleranceDeg)
+        Tunables.register("turret.analogRailMarginV", ::analogRailMarginV)
+        Tunables.register("turret.analogInvalidMs", ::analogInvalidMs)
+        Tunables.register("turret.analogFrozenMs", ::analogFrozenMs)
+        Tunables.register("turret.analogFrozenMoveDeg", ::analogFrozenMoveDeg)
+        Tunables.register("turret.analogFrozenEpsV", ::analogFrozenEpsV)
         Tunables.register("turret.analogMismatchMs", ::analogMismatchMs)
+        Tunables.register("turret.jamMs", ::jamMs)
+        Tunables.register("turret.jamHoldMs", ::jamHoldMs)
+        Tunables.register("turret.maxJams", ::maxJams)
     }
+
+    private val limits = TurretMapping()
+
+    /** Lowest commandable turret angle from the current tunables (usable servo travel and soft limits). */
+    val minDeg: Double get() = limits.also { it.loadFrom(this) }.minDeg
+
+    /** Highest commandable turret angle from the current tunables. */
+    val maxDeg: Double get() = limits.also { it.loadFrom(this) }.maxDeg
+
+    /** True if some equivalent of [turretDeg] is commandable with the current tunables. */
+    fun reachable(turretDeg: Double): Boolean = limits.also { it.loadFrom(this) }.reachable(turretDeg)
+}
+
+/** Copies the geometry tunables into this mapping (no allocation; called every loop). */
+fun TurretMapping.loadFrom(config: TurretConfig) {
+    ratio = config.ratio
+    servoRangeDeg = config.servoRangeDeg
+    usableServoDeg = config.usableServoDeg
+    centerPosition = config.centerPosition
+    inverted = config.inverted
+    softMinDeg = config.softMinDeg
+    softMaxDeg = config.softMaxDeg
+}
+
+/** Copies the feedback tunables into [into] (no allocation; called every loop). */
+fun TurretConfig.feedbackParams(into: TurretFeedbackMonitor.Params) {
+    into.maxVoltage = analogMaxVoltage
+    into.railMarginV = analogRailMarginV
+    into.invalidMs = analogInvalidMs
+    into.frozenEpsV = analogFrozenEpsV
+    into.frozenMoveDeg = analogFrozenMoveDeg
+    into.frozenMs = analogFrozenMs
+    into.mismatchMs = analogMismatchMs
+    into.settledToleranceDeg = toleranceDeg
+    into.toleranceDeg = analogToleranceDeg
+    into.jamMs = jamMs
+    into.jamHoldMs = jamHoldMs
+    into.maxJams = maxJams
 }
 
 /**
- * Servo turret: two ganged Axon Minis (same PWM, or mirrored), open loop with an optional analog
- * feedback check.
+ * Servo turret: two ganged Axon Minis (same PWM, or mirrored), with Axon analog feedback that
+ * falls back to the open-loop estimate on its own when the signal is missing or bad.
  *
  * Modes, in fallback order AIM -> FIXED -> MANUAL:
  * - AIM: hold the field angle given to [aimAt] each loop. A stale or invalid aim (no fresh call,
@@ -91,7 +166,12 @@ object TurretConfig {
  * Every command goes through [TurretMapping.resolve] (soft limits, no long-way unwinds, hold the
  * nearest limit for targets behind), then a slew limit, then a [0, 1] clamp.
  * Failsafes: one servo missing runs on the other ([Health.DEGRADED]); both missing
- * [Health.ABSENT]. Analog feedback NaN or disagreeing with the estimate is ignored from then on.
+ * [Health.ABSENT]. Feedback ([TurretFeedbackMonitor]): no device, NaN, stuck at a rail, frozen
+ * while commanded, or never agreeing with the command -> open loop from then on, FALLBACK_ENGAGED
+ * once. With trusted feedback, [atTarget] (the feed gate) uses the measured angle, and a jam
+ * (measured stops short of a settled command) holds the measured angle, reports [Health.FAULT],
+ * signals TURRET_JAM, blocks [atTarget], and retries after [TurretConfig.jamHoldMs]; after
+ * [TurretConfig.maxJams] in a row the feedback is rejected and the turret runs open loop.
  * [disabled]: PWM off (limp). No motion before [start] (also covers auto INIT, LESSONS 22).
  */
 class Turret(
@@ -112,6 +192,10 @@ class Turret(
     val mapping = TurretMapping()
     private val slew = SlewLimiter()
     private val fallbackSignal = FallbackSignal()
+    private val feedbackFallbackSignal = FallbackSignal()
+    private val jamSignal = FaultSignal { Feedback.signal(FeedbackEvent.TURRET_JAM) }
+    val feedback = TurretFeedbackMonitor()
+    private var volts = Double.NaN
 
     var requestedMode: TurretMode = TurretMode.FIXED
     var mode: TurretMode = TurretMode.FIXED
@@ -150,9 +234,9 @@ class Turret(
     var measuredDeg: Double = Double.NaN
         private set
 
-    var feedbackRejected: Boolean = false
-        private set
-    private var mismatchSinceSec = Double.NaN
+    val feedbackRejected: Boolean get() = feedback.rejected
+
+    val jammed: Boolean get() = feedback.jammed
 
     var position: Double = 0.5
         private set
@@ -160,12 +244,19 @@ class Turret(
     /** Best available angle: measured if trusted, else the estimate. */
     val angleDeg: Double get() = if (measuredDeg.isFinite()) measuredDeg else estimatedDeg
 
-    val atTarget: Boolean get() = abs(angleDeg - goalDeg) <= TurretConfig.toleranceDeg
+    /** Aim-ready: on the goal within tolerance (measured when feedback is trusted) and not jammed. */
+    val atTarget: Boolean
+        get() {
+            if (feedback.jammed) return false
+            val tolerance = if (measuredDeg.isFinite()) TurretConfig.analogToleranceDeg else TurretConfig.toleranceDeg
+            return abs(angleDeg - goalDeg) <= tolerance
+        }
 
     override val health: Health
         get() = when {
             left == null && right == null -> Health.ABSENT
             disabled -> Health.DISABLED
+            feedback.jammed -> Health.FAULT
             left == null || right == null || feedbackRejected || mode != requestedMode -> Health.DEGRADED
             else -> Health.OK
         }
@@ -213,11 +304,14 @@ class Turret(
         commandDeg = center
         estimatedDeg = center
         measuredDeg = Double.NaN
-        feedbackRejected = false
-        mismatchSinceSec = Double.NaN
+        volts = Double.NaN
+        feedback.reset()
+        if (encoder == null && TurretConfig.analogEnabled) feedback.markNoDevice()
         position = mapping.positionFor(center).coerceIn(0.0, 1.0)
         slew.reset(center)
         fallbackSignal.reset()
+        feedbackFallbackSignal.reset()
+        jamSignal.reset()
         encoder?.reset()
         left?.invalidate()
         right?.invalidate()
@@ -226,13 +320,21 @@ class Turret(
 
     override fun read() {
         val enc = encoder ?: return
-        if (feedbackRejected) return
+        if (feedbackRejected) {
+            measuredDeg = Double.NaN
+            return
+        }
         enc.maxVoltage = TurretConfig.analogMaxVoltage
         enc.inverted = TurretConfig.analogInverted
         enc.read()
-        val servoDeg = TurretMapping.wrap180(enc.angleDeg - TurretConfig.analogZeroServoDeg)
-        val turret = (if (TurretConfig.inverted) -1.0 else 1.0) * servoDeg * TurretConfig.ratio
-        measuredDeg = if (enc.voltage.isFinite() && turret.isFinite()) turret else Double.NaN
+        volts = enc.voltage
+        measuredDeg = if (volts.isFinite()) {
+            TurretFeedbackMonitor.measuredTurretDeg(
+                enc.angleDeg, TurretConfig.analogZeroServoDeg, TurretConfig.ratio, TurretConfig.inverted, commandDeg,
+            )
+        } else {
+            Double.NaN
+        }
     }
 
     override fun update() {
@@ -247,7 +349,8 @@ class Turret(
             requestedMode == TurretMode.AIM && !aimFresh -> TurretMode.FIXED
             else -> requestedMode
         }
-        fallbackSignal.update(mode != requestedMode || feedbackRejected)
+        fallbackSignal.update(mode != requestedMode)
+        feedbackFallbackSignal.update(feedbackRejected)
 
         if (mode != TurretMode.MANUAL) manualDeg = commandDeg
         goalDeg = when (mode) {
@@ -263,17 +366,26 @@ class Turret(
         if (!started || disabled) {
             // Hold the seeded command; nothing moves before start.
             slew.reset(commandDeg)
+            feedback.pause()
+            jamSignal.update(false)
             return
         }
 
-        slew.rate = TurretConfig.slewDegPerSec
-        commandDeg = mapping.clamp(slew.step(goalDeg, dt))
+        if (feedback.jammed && measuredDeg.isFinite()) {
+            // Stop pushing into whatever blocks the turret: hold where it actually is.
+            commandDeg = mapping.clamp(measuredDeg)
+            slew.reset(commandDeg)
+            estimatedDeg = commandDeg
+        } else {
+            slew.rate = TurretConfig.slewDegPerSec
+            commandDeg = mapping.clamp(slew.step(goalDeg, dt))
+            val maxStep = TurretConfig.estimatedSpeedDegPerSec * dt
+            estimatedDeg += (commandDeg - estimatedDeg).coerceIn(-maxStep, maxStep)
+        }
         position = mapping.positionFor(commandDeg).coerceIn(0.0, 1.0)
 
-        val maxStep = TurretConfig.estimatedSpeedDegPerSec * dt
-        estimatedDeg += (commandDeg - estimatedDeg).coerceIn(-maxStep, maxStep)
-
         checkFeedback(now)
+        jamSignal.update(feedback.jammed)
     }
 
     override fun write() {
@@ -298,33 +410,25 @@ class Turret(
 
     override fun telemetry(telemetry: Telemetry) {
         telemetry.addData(
-            "Turret", "%s %s(req %s) goal %.1f cmd %.1f est %.1f meas %.1f",
+            "Turret", "%s %s(req %s) goal %.1f cmd %.1f est %.1f meas %.1f fb %s%s",
             health, mode, requestedMode, goalDeg, commandDeg, estimatedDeg, measuredDeg,
+            feedback.fault, if (feedback.jammed) " JAM" else "",
         )
     }
 
     private fun checkFeedback(now: Double) {
         if (encoder == null || feedbackRejected) return
-        val settled = abs(estimatedDeg - commandDeg) < TurretConfig.toleranceDeg
-        val bad = !measuredDeg.isFinite() ||
-            (settled && abs(measuredDeg - estimatedDeg) > TurretConfig.analogMismatchDeg)
-        if (!bad) {
-            mismatchSinceSec = Double.NaN
-            return
-        }
-        if (mismatchSinceSec.isNaN()) mismatchSinceSec = now
-        if (now - mismatchSinceSec >= TurretConfig.analogMismatchMs / 1000.0) {
-            feedbackRejected = true
+        TurretConfig.feedbackParams(feedback.params)
+        val expected = TurretFeedbackMonitor.expectedVolts(
+            commandDeg, TurretConfig.analogZeroServoDeg, TurretConfig.ratio, TurretConfig.inverted,
+            TurretConfig.analogInverted, TurretConfig.analogMaxVoltage,
+        )
+        feedback.update(now, volts, expected, measuredDeg, commandDeg, estimatedDeg)
+        if (feedbackRejected) {
             measuredDeg = Double.NaN
+            Robot.warn("turret feedback ${feedback.fault}: open loop")
         }
     }
 
-    private fun refreshMapping() {
-        mapping.ratio = TurretConfig.ratio
-        mapping.servoRangeDeg = TurretConfig.servoRangeDeg
-        mapping.centerPosition = TurretConfig.centerPosition
-        mapping.inverted = TurretConfig.inverted
-        mapping.softMinDeg = TurretConfig.softMinDeg
-        mapping.softMaxDeg = TurretConfig.softMaxDeg
-    }
+    private fun refreshMapping() = mapping.loadFrom(TurretConfig)
 }

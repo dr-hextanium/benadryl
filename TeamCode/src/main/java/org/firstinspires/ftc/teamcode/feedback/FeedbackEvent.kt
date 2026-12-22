@@ -17,6 +17,7 @@ enum class FeedbackEvent(
 ) {
     INTAKE_JAM(90, RumblePattern.LONG, IndicatorPalette.RED),
     SHOOTER_FAULT(88, RumblePattern.LONG, IndicatorPalette.RED),
+    TURRET_JAM(87, RumblePattern.LONG, IndicatorPalette.RED),
     AUTO_END(85, RumblePattern.LONG, IndicatorPalette.WHITE, oncePerMatch = true),
     FALLBACK_ENGAGED(80, RumblePattern.TRIPLE_TAP, IndicatorPalette.AMBER),
     LOW_BATTERY(75, RumblePattern.DOUBLE_TAP, IndicatorPalette.AMBER, oncePerMatch = true),

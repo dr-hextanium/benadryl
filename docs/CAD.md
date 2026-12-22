@@ -31,7 +31,7 @@ The Master studio has "Topdown Sizing" and "Sideview Sizing" sketches, each an 1
 ## Drivetrain
 
 - **Mecanum, 4x goBILDA 104 mm mecanum wheels**, belt driven. [CAD]
-- Motors: 4x goBILDA bare motor (BOM "Bare Motor (without axle)", modeled as "Simplified goBILDA Motor", 1/8 in round output shaft), read as the **6000 rpm bare motor, 28 CPR**. [CAD; the 6000 rpm rating is a guess, see Open question 3]
+- Motors: 4x goBILDA bare motor (BOM "Bare Motor (without axle)", modeled as "Simplified goBILDA Motor", 1/8 in round output shaft), **goBILDA 6000 rpm bare motor, 28 CPR**. [owner, Dec 21]
 - Reduction is **14:1** in two belt stages: [CAD, sketch "Drivetrain Profile"]
   - Stage 1: 20T GT2 on the motor to a 70T GT2 intermediate pulley, 104-tooth GT2-2 belt (3.5:1).
   - Stage 2: 20T HTD3 to an 80T HTD3 wheel pulley, 110-tooth GT2-3 belt (4:1).
@@ -73,8 +73,8 @@ The Master studio has "Topdown Sizing" and "Sideview Sizing" sketches, each an 1
 - **Servo-driven turret on a lazy susan** (custom inner and outer races). The turret axis is at CAD (1.44, 7.10): **centered left-right, 0.60 in forward of the robot center.** [derived]
 - Drive train: **2x Axon Mini** (ganged) on goBILDA low-profile servo hubs, each with an 80T hub-mount gear (MOD 0.8). Both mesh one 20T pinion (MOD 0.8, 8 mm REX). That shaft carries a 33T spur gear (MOD 1.5), which meshes the 115T turret ring gear (MOD 1.5). [CAD, sketch "Servo Turret" and planar/slider mates]
 - **Turret angle = servo angle x (80/20) x (33/115) = 1.1478 x servo angle.** An Axon at 180 deg of travel gives about 207 deg of turret; at 355 deg (Axon max programmable range) it gives about 407 deg. [derived]
-- Feedback: no encoder is modeled. Axon servos have an optional analog position output. See Open question 5.
-- No hard stops are modeled. Cable wrap limits are unknown.
+- Feedback: Axon analog position output, wired to an analog port (owner, Dec 21; see docs/WIRING.md). The code falls back to open loop on its own if the signal is missing or bad.
+- Travel: Axons programmed for 355 deg, only the middle 350 used, so the turret covers 350 x 1.148 = about 401.8 deg (+/-200.9 from forward). No cable-wrap limit for now. [owner, Dec 21]
 - The POLLEN feed passes vertically through the turret center. The lazy susan has an 88 mm inner diameter, and the turret top-view sketch has 88 and 140 mm diameters. [CAD]
 
 ## Shooter (on the turret)
@@ -110,6 +110,15 @@ Not reliable: the assembly mass properties carry no real mass data (materials ar
 | Motors | 8 (if the duplicate theory holds) | 4 drive, 2 intake/transfer, 2 shooter flywheel |
 | Servos | 5 | 2 turret (ganged), 2 Depollinator, 1 intake stopper |
 | Sensors | 2 | Pinpoint (I2C), Limelight 3A (USB) |
+
+## Owner answers (Dec 21)
+
+- Q3: drive motors are goBILDA 6000 rpm bare motors, 28 CPR, with the 14:1 belts.
+- Q5: turret Axons are programmed for 355 deg; the code uses only 350 (positions 0.007 to 0.993). Turret = 1.148 x servo, so about +/-200.9 deg. No cable limit for now; the soft limits default wide open and are tunable. Analog feedback is wired.
+- Q8: the intake stopper is a metering gate into the turret chute.
+- Q10: 1 Control Hub plus 1 Expansion Hub. Port layout and the configuration file: docs/WIRING.md and config/benadryl.xml.
+- No robot LEDs: feedback is the gamepad lightbar and rumble only.
+- Flywheel idles at a low tunable rpm (`shooter.idleRpm`, 1200) and turns idle off on a low battery (`shooter.lowBatteryIdleRpm` = 0).
 
 ## Open questions for the owner
 

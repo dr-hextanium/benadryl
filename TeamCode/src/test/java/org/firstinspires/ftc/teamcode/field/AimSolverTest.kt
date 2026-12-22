@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.field
 
 import org.firstinspires.ftc.teamcode.core.Alliance
+import org.firstinspires.ftc.teamcode.subsystem.TurretConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -39,14 +40,32 @@ class AimSolverTest {
     }
 
     @Test
-    fun behindTheRobotIsOutsideSoftLimits() {
+    fun behindTheRobotIsReachableWithFullTurretTravel() {
+        // 350 usable servo deg x 1.148 = about +/-200.9 turret deg: every direction is reachable.
         val s = solver.solve(59.26, 20.0, 3 * PI / 2, redUp, out)
         assertEquals(180.0, Math.abs(s.turretDeg), 1e-9)
-        assertFalse(s.withinTurretLimits)
-        assertEquals(AimSolver.Status.OUTSIDE_TURRET_LIMITS, s.status)
-        assertTrue(solver.reachable(-150.0))
-        assertTrue(solver.reachable(210.0 - 360.0))
+        assertTrue(s.withinTurretLimits)
+        assertEquals(AimSolver.Status.OK, s.status)
+        assertTrue(solver.reachable(195.0))
         assertFalse(solver.reachable(Double.NaN))
+    }
+
+    @Test
+    fun behindTheRobotIsOutsideTunedSoftLimits() {
+        val savedMin = TurretConfig.softMinDeg
+        val savedMax = TurretConfig.softMaxDeg
+        try {
+            TurretConfig.softMinDeg = -150.0
+            TurretConfig.softMaxDeg = 150.0
+            val s = solver.solve(59.26, 20.0, 3 * PI / 2, redUp, out)
+            assertFalse(s.withinTurretLimits)
+            assertEquals(AimSolver.Status.OUTSIDE_TURRET_LIMITS, s.status)
+            assertTrue(solver.reachable(-150.0))
+            assertTrue(solver.reachable(210.0 - 360.0))
+        } finally {
+            TurretConfig.softMinDeg = savedMin
+            TurretConfig.softMaxDeg = savedMax
+        }
     }
 
     @Test

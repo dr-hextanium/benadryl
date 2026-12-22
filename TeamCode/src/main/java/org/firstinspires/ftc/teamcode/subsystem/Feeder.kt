@@ -12,7 +12,7 @@ import org.firstinspires.ftc.teamcode.core.Tunables
 import org.firstinspires.ftc.teamcode.core.io.CachedServo
 import kotlin.math.abs
 
-/** Feed gate (intake stopper Axon) tunables. Keys `feeder.<field>`. */
+/** Feed gate (intake stopper Axon, the metering gate into the turret chute) tunables. Keys `feeder.<field>`. */
 @Configurable
 object FeederConfig {
     @JvmField var closedPosition = 0.30
@@ -36,8 +36,9 @@ object FeederConfig {
 }
 
 /**
- * Feed gate. The feed roller rides the flywheel shaft (no actuator of its own), so a ball is fed
- * exactly when this gate opens while the flywheel spins.
+ * Feed gate: the intake stopper Axon, a metering gate that lets POLLEN into the turret chute
+ * (owner, Dec 21). The feed roller rides the flywheel shaft (no actuator of its own), so a ball is
+ * fed exactly when this gate opens while the flywheel spins.
  *
  * Never feeds below speed: an open request only opens the gate while [shooter] reports
  * [Shooter.canFeed]. Overrides (gamepad2):

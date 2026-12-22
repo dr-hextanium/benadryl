@@ -1,14 +1,11 @@
 package org.firstinspires.ftc.teamcode.opmode.teleop
 
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
-import com.qualcomm.robotcore.hardware.Servo
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.command.vision.VisionRelocalize
 import org.firstinspires.ftc.teamcode.core.Alliance
 import org.firstinspires.ftc.teamcode.core.Automation
-import org.firstinspires.ftc.teamcode.core.Devices
 import org.firstinspires.ftc.teamcode.core.Globals
-import org.firstinspires.ftc.teamcode.core.HardwareNames
 import org.firstinspires.ftc.teamcode.core.OpModeBase
 import org.firstinspires.ftc.teamcode.core.OpModeGroup
 import org.firstinspires.ftc.teamcode.core.Robot
@@ -114,8 +111,7 @@ abstract class DriverControlled : OpModeBase() {
         hiveRestored = saved != null
         if (saved != null) hive.restore(if (saved.startCellUp) CellRole.START_UP else CellRole.START_DOWN, saved.flips)
 
-        val light = Devices.optional(hardwareMap, Servo::class.java, HardwareNames.Lights.LED)
-        Feedback.attach(gamepad1, light?.let { IndicatorLights.goBilda(it) }, gamepad2)
+        Feedback.attach(gamepad1, IndicatorLights.fromConfig(hardwareMap), gamepad2)
         Feedback.setSteady(if (alliance == Alliance.RED) IndicatorPalette.ALLIANCE_RED_RGB else IndicatorPalette.ALLIANCE_BLUE_RGB)
     }
 

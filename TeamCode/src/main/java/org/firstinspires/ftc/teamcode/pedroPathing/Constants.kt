@@ -65,7 +65,8 @@ object Constants {
 
     /**
      * Top speeds (in/s) forward and sideways, from the Foresight procedure's velocity steps.
-     * PLACEHOLDER. CAD free speed is about 92 in/s (6000 rpm motors at 14:1 on 104 mm wheels).
+     * PLACEHOLDER. Drive motors are goBILDA 6000 rpm bare motors, 28 CPR (owner, Dec 21), 14:1 belts
+     * to 104 mm wheels: free speed about 92 in/s.
      */
     @JvmField var maxForwardVelocity = 72.73
     @JvmField var maxStrafeVelocity = 52.34
