@@ -2,6 +2,7 @@ package org.firstinspires.ftc.teamcode.opmode.teleop
 
 import com.bylazar.configurables.annotations.Configurable
 import org.firstinspires.ftc.teamcode.core.Tunables
+import org.firstinspires.ftc.teamcode.field.AimGate
 import org.firstinspires.ftc.teamcode.input.Button
 import org.firstinspires.ftc.teamcode.input.Pad
 import org.firstinspires.ftc.teamcode.subsystem.IntakeMode
@@ -47,6 +48,22 @@ object TeleopConfig {
     /** Full subsystem telemetry instead of the 5 driver lines (also toggled by gamepad2 options). */
     @JvmField var debugTelemetry = false
 
+    /**
+     * Shot verdict debounce ([AimGate]): a shot counts as in
+     * range after [rangeEnterMs] valid, out after [rangeExitMs] invalid, and the verdict never
+     * flips faster than [rangeMinToggleMs]. The last valid rpm is held while briefly out.
+     */
+    @JvmField var rangeEnterMs = 100.0
+    @JvmField var rangeExitMs = 250.0
+    @JvmField var rangeMinToggleMs = 400.0
+
+    /** Copies the range debounce into [into] (no allocation; called every loop). */
+    fun rangeGate(into: AimGate.Config) {
+        into.enterMs = rangeEnterMs
+        into.exitMs = rangeExitMs
+        into.minToggleMs = rangeMinToggleMs
+    }
+
     init {
         Tunables.register("teleop.turretTrimStepDeg", ::turretTrimStepDeg)
         Tunables.register("teleop.turretTrimMaxDeg", ::turretTrimMaxDeg)
@@ -63,6 +80,9 @@ object TeleopConfig {
         Tunables.register("teleop.relocalizeY", ::relocalizeY)
         Tunables.register("teleop.relocalizeHeadingDeg", ::relocalizeHeadingDeg)
         Tunables.register("teleop.debugTelemetry", ::debugTelemetry)
+        Tunables.register("teleop.rangeEnterMs", ::rangeEnterMs)
+        Tunables.register("teleop.rangeExitMs", ::rangeExitMs)
+        Tunables.register("teleop.rangeMinToggleMs", ::rangeMinToggleMs)
     }
 }
 

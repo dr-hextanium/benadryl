@@ -38,6 +38,12 @@ Tunables: `TeleopConfig` (keys `teleop.*`).
 The turret tracks the up CELL in AIM even while R2 is released (`teleop.preAim`), so the shot
 starts as soon as the wheel is ready.
 
+"Aim valid" is debounced so a distance on the edge of the shot envelope does not chatter the gate
+or the flywheel: in range after `teleop.rangeEnterMs` (100 ms), out after `teleop.rangeExitMs`
+(250 ms), never flipping faster than `teleop.rangeMinToggleMs` (400 ms). While briefly out, the
+flywheel holds the last valid distance speed. A lost or implausible pose drops it at once. The
+distance speed uses the off-axis shot window (approach angle), not only the distance.
+
 Automation off means: AIM runs as FIXED, flywheel uses the gamepad2 preset, intake jam
 auto-reverse off, vision relocalization, HIVE tag tracking and POLLEN assist stopped. Driving, manual controls
 and the never-feed-below-speed interlock keep working.
@@ -50,7 +56,7 @@ and the never-feed-below-speed interlock keep working.
 | Left stick Y | Manual Depollinator (when forced manual) |
 | L2 hold | Spin the flywheel at the preset (shoot without gamepad1) |
 | R2 hold | Manual feed: gate opens once the wheel spins, at speed or not. Works only after a spin-up timeout (wheel not ready for `shooter.spinUpTimeoutMs` since it last lost readiness), with the shooter DEGRADED (open loop), or with the FEEDER override on |
-| Dpad up / down | Preset FAR / NEAR (used when AIM is off or invalid). Presets are distances (`shooter.nearDistanceIn` 84 in, `shooter.farDistanceIn` 130 in); the rpm comes from the shot model (`shot.*`) |
+| Dpad up / down | Preset FAR / NEAR (used when AIM is off or invalid). Presets are distances (`shooter.nearDistanceIn` 50 in, `shooter.farDistanceIn` 90 in); the rpm comes from the shot model (`shot.*`) |
 | Triangle | HIVE: flip which CELL is up (when tracking is wrong) |
 | Share | Clear faults (shooter cutoff, intake jam give-up) |
 | Options | Debug telemetry on / off |

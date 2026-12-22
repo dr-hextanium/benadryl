@@ -13,6 +13,7 @@ import org.firstinspires.ftc.teamcode.feedback.Feedback
 import org.firstinspires.ftc.teamcode.feedback.FeedbackEvent
 import org.firstinspires.ftc.teamcode.feedback.IndicatorLights
 import org.firstinspires.ftc.teamcode.feedback.IndicatorPalette
+import org.firstinspires.ftc.teamcode.field.AimGate
 import org.firstinspires.ftc.teamcode.field.AimSolution
 import org.firstinspires.ftc.teamcode.field.AimSolver
 import org.firstinspires.ftc.teamcode.field.CellRole
@@ -72,6 +73,8 @@ abstract class DriverControlled : OpModeBase() {
 
     private val aimSolver = AimSolver()
     private val aim = AimSolution()
+    /** Debounced in-range verdict and held rpm (range edges and envelope gaps chatter). */
+    private val aimGate = AimGate()
     /** Full shot validity (in range, right side, reachable): gates table speed and feeding. */
     private var aimValid = false
 
@@ -181,7 +184,10 @@ abstract class DriverControlled : OpModeBase() {
         // Aim
         aimSolver.solve(drive.x, drive.y, drive.headingRad, hive.upCell, aim, drive.velX, drive.velY)
         turretAimValid = aim.posePlausible && drive.poseValid && Automation.enabled
-        aimValid = turretAimValid && aim.valid
+        TeleopConfig.rangeGate(aimGate.config)
+        val rawRpm = if (aim.valid) shooter.rpmForDistance(aim.distanceIn, c.preset, aim.approachDeg) else Double.NaN
+        aimGate.update(now, aim.valid, !turretAimValid, rawRpm)
+        aimValid = turretAimValid && aimGate.valid
         when (c.effectiveAimMode) {
             AimMode.AIM -> if (c.shooting || TeleopConfig.preAim) {
                 turret.requestedMode = TurretMode.AIM
@@ -197,7 +203,7 @@ abstract class DriverControlled : OpModeBase() {
 
         // Shooter and gate
         if (c.wantsSpin) {
-            shooter.spinTo(c.shotRpm(shooter.rpmForDistance(aim.distanceIn, c.preset, aim.approachDeg), shooter.rpmFor(c.preset), aimValid))
+            shooter.spinTo(c.shotRpm(aimGate.rpm, shooter.rpmFor(c.preset), aimValid))
         } else {
             shooter.stopShot()
         }
