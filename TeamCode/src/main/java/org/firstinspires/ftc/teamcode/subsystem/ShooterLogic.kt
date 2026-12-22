@@ -500,11 +500,32 @@ class DeadSensorDetector {
     }
 }
 
-/** Degraded (open-loop) shot power: the fixed power of the preset whose speed is nearest the target. */
+/**
+ * Degraded (open-loop) shot power for any target speed. Once the feedforward is tuned
+ * ([feedforwardTuned], set by the Flywheel Auto Tune with kS and kV) it is kS + kV x rpm. Until
+ * then the tuned law is a placeholder, so it is the line through the two preset (rpm, power)
+ * points, extrapolated past them. Clamped to [0, 1].
+ */
 object OpenLoopPower {
-    fun forTarget(targetRpm: Double, nearRpm: Double, farRpm: Double, nearPower: Double, farPower: Double): Double {
+    @JvmOverloads
+    fun forTarget(
+        targetRpm: Double,
+        nearRpm: Double,
+        farRpm: Double,
+        nearPower: Double,
+        farPower: Double,
+        kS: Double = Double.NaN,
+        kV: Double = Double.NaN,
+        feedforwardTuned: Boolean = false,
+    ): Double {
         if (!(targetRpm > 0.0)) return 0.0
-        val power = if (abs(targetRpm - farRpm) < abs(targetRpm - nearRpm)) farPower else nearPower
+        val power = if (feedforwardTuned && kV > 0.0 && kV.isFinite() && kS.isFinite()) {
+            kS + kV * targetRpm
+        } else if (nearRpm.isFinite() && farRpm.isFinite() && abs(farRpm - nearRpm) > 1.0) {
+            nearPower + (farPower - nearPower) * (targetRpm - nearRpm) / (farRpm - nearRpm)
+        } else {
+            if (abs(targetRpm - farRpm) < abs(targetRpm - nearRpm)) farPower else nearPower
+        }
         return if (power.isFinite()) power.coerceIn(0.0, 1.0) else 0.0
     }
 }

@@ -15,6 +15,7 @@ object TunerKeys {
     // ---- Shooter (ShooterConfig): power, power per flywheel rpm, power per (rpm/s), amps ----
     const val SHOOTER_KS = "shooter.kS"
     const val SHOOTER_KV = "shooter.kV"
+    const val SHOOTER_FEEDFORWARD_TUNED = "shooter.feedforwardTuned"
     const val SHOOTER_KA = "shooter.kA"
     const val SHOOTER_KP = "shooter.kP"
     const val SHOOTER_SPINUP_CURRENT_LIMIT_AMPS = "shooter.spinUpCurrentLimitAmps"
@@ -175,7 +176,7 @@ object TunerKeys {
     }
 
     val ALL: List<String> = listOf(
-        SHOOTER_KS, SHOOTER_KV, SHOOTER_KA, SHOOTER_KP, SHOOTER_SPINUP_CURRENT_LIMIT_AMPS,
+        SHOOTER_KS, SHOOTER_KV, SHOOTER_FEEDFORWARD_TUNED, SHOOTER_KA, SHOOTER_KP, SHOOTER_SPINUP_CURRENT_LIMIT_AMPS,
         SHOOTER_LEFT_REVERSED, SHOOTER_RIGHT_REVERSED,
         SHOOTER_JAM_STALL_FRACTION, SHOOTER_STALL_CURRENT_AMPS, SHOOTER_JAM_MIN_AMPS, SHOOTER_JAM_MS, SHOOTER_JAM_BLANKING_MS, SHOOTER_JAM_COOLDOWN_MS,
         SHOOTER_JAM_MAX_RETRIES, SHOOTER_OVERCURRENT_AMPS, SHOOTER_OVERCURRENT_MS,

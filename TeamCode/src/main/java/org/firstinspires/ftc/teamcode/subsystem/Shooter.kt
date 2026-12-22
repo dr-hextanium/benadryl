@@ -31,6 +31,11 @@ object ShooterConfig {
     @JvmField var kV = 1.0 / 4000.0
     @JvmField var kA = 0.0
     @JvmField var kP = 0.0008
+    /**
+     * kS and kV are measured (the Flywheel Auto Tune sets this with them). Open-loop shots then
+     * use kS + kV x rpm; until then the preset powers below.
+     */
+    @JvmField var feedforwardTuned = false
 
     /** Setpoint ramp, rpm per second. 0 = step (kA then does nothing). */
     @JvmField var rampRpmPerSec = 0.0
@@ -140,12 +145,13 @@ object ShooterConfig {
     @JvmField var sensorRecoverFraction = 0.5
     @JvmField var sensorRecoverLoops = 25
     /**
-     * Fixed open-loop shot power per preset while DEGRADED (dead sensor or gamepad2 manual). About
-     * kS + kV x the preset rpm (NEAR 84 in about 3150 rpm, FAR 130 in about 3600 rpm); retune with
-     * the presets.
+     * Open-loop shot power at the NEAR and FAR preset speeds while DEGRADED (dead sensor or gamepad2
+     * manual), used only until [feedforwardTuned]: any target gets the line through these two
+     * points. About kS + kV x the preset rpm with the default law (NEAR 50 in about 3020 rpm, FAR
+     * 90 in about 3190 rpm); retune with the presets.
      */
-    @JvmField var degradedNearPower = 0.82
-    @JvmField var degradedFarPower = 0.93
+    @JvmField var degradedNearPower = 0.785
+    @JvmField var degradedFarPower = 0.83
 
     // Hardware directions and encoder source
     @JvmField var leftReversed = true
@@ -161,6 +167,7 @@ object ShooterConfig {
         Tunables.register("shooter.kV", ::kV)
         Tunables.register("shooter.kA", ::kA)
         Tunables.register("shooter.kP", ::kP)
+        Tunables.register("shooter.feedforwardTuned", ::feedforwardTuned)
         Tunables.register("shooter.rampRpmPerSec", ::rampRpmPerSec)
         Tunables.register("shooter.nearDistanceIn", ::nearDistanceIn)
         Tunables.register("shooter.farDistanceIn", ::farDistanceIn)
@@ -344,8 +351,8 @@ enum class ShotPreset { NEAR, FAR }
  * - Either motor missing: runs on the other one; both missing: [Health.ABSENT], does nothing.
  * - Dead speed sensor ([Health.DEGRADED], FALLBACK_ENGAGED once): velocity NaN or glitching for
  *   [ShooterConfig.sensorDeadLoops] loops, or frozen near zero while powered ([DeadSensorDetector],
- *   an unplugged encoder, never while the current says the wheel is loaded). Open loop at a fixed
- *   power per preset ([OpenLoopPower]); readiness becomes time based. Back to closed loop once the
+ *   an unplugged encoder, never while the current says the wheel is loaded). Open loop at the
+ *   feedforward power for the target, or the preset powers until it is tuned ([OpenLoopPower]); readiness becomes time based. Back to closed loop once the
  *   encoder reads a plausible speed for the applied power for [ShooterConfig.sensorRecoverLoops]
  *   loops (a cleared jam); a dead encoder stays open loop until [reset].
  * - Overspeed, jam, overcurrent hard cap, stall or reversed rotation ([ShooterGuard]): power 0,
@@ -627,6 +634,7 @@ class Shooter(
                 OpenLoopPower.forTarget(
                     shotTargetRpm, ShooterConfig.presetRpm(ShotPreset.NEAR), ShooterConfig.presetRpm(ShotPreset.FAR),
                     ShooterConfig.degradedNearPower, ShooterConfig.degradedFarPower,
+                    ShooterConfig.kS, ShooterConfig.kV, ShooterConfig.feedforwardTuned,
                 )
             } else {
                 FlywheelLaw.power(sp, 0.0, Double.NaN, ShooterConfig.kS, ShooterConfig.kV, 0.0, 0.0)

@@ -30,7 +30,7 @@ import kotlin.math.min
  *
  * 1. FEEDFORWARD: from rest, a step at the tau power gives the time constant (rise toward its own
  *    measured plateau); then a power sweep records settled speeds. A one-direction line gives
- *    `shooter.kS`, `shooter.kV`; `shooter.kA = tau * kV`. The highest measured speed is shown only.
+ *    `shooter.kS`, `shooter.kV` (and `shooter.feedforwardTuned`); `shooter.kA = tau * kV`. The highest measured speed is shown only.
  * 2. `shooter.kP` by first-order pole placement (closed loop [CLOSED_LOOP_SPEEDUP] times faster).
  * 3. Optional CURRENT KNEE: spin-ups from rest under a real `CurrentLimiter` for a sweep of limits;
  *    the knee of (limit, time to 85% of max) is `shooter.spinUpCurrentLimitAmps`, floored above
@@ -267,6 +267,7 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
         kV = fit.kV
         results.put(TunerKeys.SHOOTER_KS, kS)
         results.put(TunerKeys.SHOOTER_KV, TunerKeys.perTpsToPerFlywheelRpm(kV))
+        results.put(TunerKeys.SHOOTER_FEEDFORWARD_TUNED, true) // open-loop shots now use kS + kV x rpm
         results.measured("max flywheel rpm", FlywheelMath.rpmFromTicksPerSec(maxSteadyTps))
         val directions = directionResults(
             listOf(settings.motorA.selected?.key to settings.reverseA.value, settings.motorB.selected?.key to settings.reverseB.value),

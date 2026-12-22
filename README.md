@@ -72,7 +72,7 @@ Every automatic behavior has a simpler fallback, and the driver can force any of
 | Layer | Auto | Fixed | Manual |
 |---|---|---|---|
 | Aim | AIM (turret tracks the CELL from the pose) | FIXED (turret straight) | MANUAL (gamepad2 right stick) |
-| Shooter rpm | Distance table | Preset NEAR or FAR | Open loop power |
+| Shooter rpm | Distance table | Preset NEAR or FAR | Open loop power (kS + kV x rpm once the Flywheel Auto Tune ran, else the preset powers) |
 | Feed | At speed and on target | At speed | gamepad2 R2 feeds regardless |
 | Drive | Field-centric | Robot-centric | n/a |
 
@@ -240,7 +240,7 @@ Do these **in order**. Each step names its OpMode, what to watch, where the resu
 
 - [ ] **3. Flywheel.** OpMode: **Flywheel Auto-Tune** (Tune). Hold to run. Watch that the ball would exit outward before turning on "Save directions".
   - Looks for: clean steps, no overcurrent or overspeed abort, encoder agreeing with both motors.
-  - Saves: `shooter.kS`, `shooter.kV`, `shooter.kA`, `shooter.kP`, optionally `shooter.spinUpCurrentLimitAmps`, and with "Save directions" `shooter.leftReversed`, `shooter.rightReversed`.
+  - Saves: `shooter.kS`, `shooter.kV`, `shooter.feedforwardTuned` (open-loop shots then use kS + kV x rpm for any target instead of the preset powers), `shooter.kA`, `shooter.kP`, optionally `shooter.spinUpCurrentLimitAmps`, and with "Save directions" `shooter.leftReversed`, `shooter.rightReversed`.
   - Done when: the wheel reaches a target rpm and holds it within `shooter.readyToleranceRpm`, and the recovery dip after a shot is small and fast.
 
 - [ ] **4. Turret.** Do the bring-up items first (Encoder Zeroer, Servo Tuner center and limits).
