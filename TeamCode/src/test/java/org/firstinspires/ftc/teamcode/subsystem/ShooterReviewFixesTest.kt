@@ -128,8 +128,12 @@ class ShooterReviewFixesTest {
         assertEquals(0.9, p(3400.0), 1e-12)
         assertEquals(0.7875, p(3100.0), 1e-12)
         assertEquals(0.7125, p(2900.0), 1e-12)
-        assertEquals(0.45, p(2200.0), 1e-12) // extrapolated along the same line
-        assertEquals(1.0, p(5000.0), 0.0)
+        // Past the presets: along the same line, but at most 10 percent of the segment beyond them.
+        assertEquals(0.585, p(2560.0), 1e-12)
+        assertEquals(0.57, p(2200.0), 1e-12)
+        assertEquals("never extrapolated to full power", 0.93, p(5000.0), 1e-12)
+        // Presets in either order clamp the same way.
+        assertEquals(0.93, OpenLoopPower.forTarget(5000.0, 3400.0, 2600.0, 0.9, 0.6), 1e-12)
         assertEquals(0.0, p(0.0), 0.0)
         assertEquals(0.0, p(Double.NaN), 0.0)
     }

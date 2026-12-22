@@ -504,9 +504,13 @@ class DeadSensorDetector {
  * Degraded (open-loop) shot power for any target speed. Once the feedforward is tuned
  * ([feedforwardTuned], set by the Flywheel Auto Tune with kS and kV) it is kS + kV x rpm. Until
  * then the tuned law is a placeholder, so it is the line through the two preset (rpm, power)
- * points, extrapolated past them. Clamped to [0, 1].
+ * points, followed at most [EXTRAPOLATE_FRACTION] of the preset segment past either preset (a
+ * target far outside them never extrapolates to full power). Clamped to [0, 1].
  */
 object OpenLoopPower {
+    /** How far past the presets, as a share of the segment between them, the untuned line runs. */
+    const val EXTRAPOLATE_FRACTION = 0.1
+
     @JvmOverloads
     fun forTarget(
         targetRpm: Double,
@@ -522,7 +526,8 @@ object OpenLoopPower {
         val power = if (feedforwardTuned && kV > 0.0 && kV.isFinite() && kS.isFinite()) {
             kS + kV * targetRpm
         } else if (nearRpm.isFinite() && farRpm.isFinite() && abs(farRpm - nearRpm) > 1.0) {
-            nearPower + (farPower - nearPower) * (targetRpm - nearRpm) / (farRpm - nearRpm)
+            val t = ((targetRpm - nearRpm) / (farRpm - nearRpm)).coerceIn(-EXTRAPOLATE_FRACTION, 1.0 + EXTRAPOLATE_FRACTION)
+            nearPower + (farPower - nearPower) * t
         } else {
             if (abs(targetRpm - farRpm) < abs(targetRpm - nearRpm)) farPower else nearPower
         }
