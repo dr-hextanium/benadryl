@@ -1,12 +1,16 @@
 package org.firstinspires.ftc.teamcode.control
 
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 import kotlin.math.sqrt
+
+// StrictMath, not Math: the checked-in table (ShotModelTable) must come out bit-identical on any
+// desktop CPU and on the Control Hub.
+private fun sin(x: Double): Double = StrictMath.sin(x)
+private fun cos(x: Double): Double = StrictMath.cos(x)
 
 /**
  * Physics model of a fixed-hood shot into the up-CELL opening: which flywheel speeds score from a
@@ -38,8 +42,15 @@ import kotlin.math.sqrt
  * The geometry does not depend on the slip: a shot is a ball speed. So the cache stores, per
  * (distance, approach angle), the scoring window in ball speed, and rpm windows are that divided
  * by slip x wheel circumference. Changing `shot.slipEfficiency`, `shot.maxRpm` or
- * `shot.minWindowRpm` costs nothing; changing geometry rebuilds the cache row by row on demand
- * ([prepare] builds every row up front, at init).
+ * `shot.minWindowRpm` costs nothing; changing geometry rebuilds the cache.
+ *
+ * Building the cache is 15 x 80 window solves (seconds on a Control Hub), so it is precomputed:
+ * [ShotModelTable] (generated, checked in) holds it for the default geometry, keyed by
+ * [geometryHash]. A standalone model (tests, simulator, tuners) builds rows lazily on the calling
+ * thread. The robot's shared model runs [startNonBlocking]: it loads the table when the hash
+ * matches, else builds on a background thread, and a query NEVER solves on the calling thread:
+ * a row not built yet reads as no window (out of range; the shooter falls back to its presets).
+ * Regenerate the table after changing a geometry default (README, "Shot table").
  *
  * Robustness: a distance is in the envelope ([isLegal]) when its rpm window, capped at [maxRpm],
  * is at least [minWindowRpm] wide (default 160 rpm: twice the shooter's 80 rpm ready tolerance).
@@ -196,10 +207,153 @@ class ShotModel {
     @JvmOverloads
     fun maxRangeIn(approachDeg: Double = 0.0): Double = range(approachDeg, false)
 
-    /** Builds every cache row now (a few hundred ms on a Control Hub); call at init. */
+    /**
+     * Builds every cache row now, on the calling thread (seconds on a Control Hub unless the
+     * table loads); for init-time tuners only. Loads [ShotModelTable] first when it matches.
+     */
     fun prepare() {
         syncGeometry()
-        for (r in 0 until ROWS) ensureRow(r)
+        if (!rowsAllBuilt()) adoptTable()
+        for (r in 0 until ROWS) if (!rowBuilt[r]) computeRow(r)
+    }
+
+    // =============================================================================================
+    // Precomputed table and background build (the robot's shared model).
+
+    @Volatile private var nonBlocking = false
+    @Volatile private var published: Published? = null
+    /** Tests: the background build waits while this is true. */
+    @Volatile internal var holdBackgroundBuild = false
+    private val buildGeneration = AtomicInteger()
+
+    /** Rows built in the background, published one at a time (lo/hi written before [rowsDone]). */
+    private class Published(@JvmField val key: DoubleArray) {
+        @JvmField val lo = DoubleArray(ROWS * COLS) { Double.NaN }
+        @JvmField val hi = DoubleArray(ROWS * COLS) { Double.NaN }
+        @Volatile @JvmField var rowsDone = 0
+    }
+
+    /** True while queries never solve on the calling thread ([startNonBlocking]). */
+    val isNonBlocking: Boolean get() = nonBlocking
+
+    /**
+     * Robot mode, call at init: load [ShotModelTable] if its hash matches this geometry, else
+     * build every row on a background thread. From now on no query solves on the calling thread;
+     * unbuilt rows read as no window until the build publishes them. A later geometry change
+     * (tuning) loads the table again or starts a new background build. Returns true if the table
+     * loaded (everything ready now).
+     */
+    fun startNonBlocking(): Boolean {
+        nonBlocking = true
+        syncGeometry()
+        if (rowsAllBuilt()) return true
+        if (adoptTable()) return true
+        startBuild()
+        return false
+    }
+
+    /** Every row is available for the current geometry (always true for a standalone model). */
+    val isReady: Boolean
+        get() {
+            syncGeometry()
+            if (!nonBlocking) return true
+            for (r in 0 until ROWS) if (!rowReady(r)) return false
+            return true
+        }
+
+    /** Blocks (init only) until [isReady] or [timeoutMs] passes. Returns [isReady]. */
+    fun awaitReady(timeoutMs: Long): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (!isReady) {
+            if (System.nanoTime() >= deadline) return false
+            try {
+                Thread.sleep(10)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return isReady
+            }
+        }
+        return true
+    }
+
+    /**
+     * Hash of everything the cached windows depend on: the 11 geometry fields, the grid and
+     * solver constants and the table format. [ShotModelTable.HASH] is this for the defaults.
+     */
+    fun geometryHash(): Long {
+        syncGeometry()
+        var h = FNV_OFFSET
+        h = mix(h, TABLE_FORMAT.toDouble())
+        for (i in 0 until GEOM_FIELDS) h = mix(h, geomKey[i])
+        h = mix(h, MIN_DIST_IN); h = mix(h, MAX_DIST_IN); h = mix(h, COL_STEP_IN)
+        h = mix(h, ROW_STEP_DEG); h = mix(h, MAX_APPROACH_DEG); h = mix(h, G); h = mix(h, DT)
+        h = mix(h, MAX_STEPS.toDouble()); h = mix(h, SPEED_MAX); h = mix(h, SAMPLES.toDouble())
+        h = mix(h, BISECT_ITERS.toDouble()); h = mix(h, REFINE_ITERS.toDouble())
+        return h
+    }
+
+    /** Solves every row on the calling thread, ignoring [ShotModelTable] (the regeneration and match test). */
+    fun solveCache(lo: DoubleArray, hi: DoubleArray) {
+        syncGeometry()
+        for (r in 0 until ROWS) computeRow(r)
+        System.arraycopy(cacheLo, 0, lo, 0, ROWS * COLS)
+        System.arraycopy(cacheHi, 0, hi, 0, ROWS * COLS)
+    }
+
+    private fun rowsAllBuilt(): Boolean {
+        for (r in 0 until ROWS) if (!rowBuilt[r]) return false
+        return true
+    }
+
+    /** Loads [ShotModelTable] into the cache if its hash matches the current geometry. */
+    private fun adoptTable(): Boolean {
+        if (geometryHash() != ShotModelTable.HASH) return false
+        val t = PrecomputedShotTable.data ?: return false
+        System.arraycopy(t.lo, 0, cacheLo, 0, ROWS * COLS)
+        System.arraycopy(t.hi, 0, cacheHi, 0, ROWS * COLS)
+        rowBuilt.fill(true)
+        rangeDone.fill(false)
+        return true
+    }
+
+    private fun startBuild() {
+        val gen = buildGeneration.incrementAndGet()
+        val snapshot = ShotModel()
+        snapshot.copyFrom(this)
+        val pub = Published(geomKey.copyOf())
+        published = pub
+        val thread = Thread({
+            for (r in 0 until ROWS) {
+                while (holdBackgroundBuild && buildGeneration.get() == gen) Thread.sleep(5)
+                if (buildGeneration.get() != gen) return@Thread
+                snapshot.syncGeometry()
+                snapshot.computeRow(r)
+                System.arraycopy(snapshot.cacheLo, r * COLS, pub.lo, r * COLS, COLS)
+                System.arraycopy(snapshot.cacheHi, r * COLS, pub.hi, r * COLS, COLS)
+                pub.rowsDone = r + 1
+            }
+        }, "ShotModelBuild")
+        thread.isDaemon = true
+        thread.priority = Thread.MIN_PRIORITY
+        thread.start()
+    }
+
+    /**
+     * Row [r] usable now: built, or (standalone) solved here, or (non-blocking) copied from the
+     * background build once it is published for this geometry.
+     */
+    private fun rowReady(r: Int): Boolean {
+        if (rowBuilt[r]) return true
+        if (!nonBlocking) {
+            computeRow(r)
+            return true
+        }
+        val p = published ?: return false
+        if (p.rowsDone <= r || !p.key.contentEquals(geomKey)) return false
+        System.arraycopy(p.lo, r * COLS, cacheLo, r * COLS, COLS)
+        System.arraycopy(p.hi, r * COLS, cacheHi, r * COLS, COLS)
+        rowBuilt[r] = true
+        return true
     }
 
     /**
@@ -272,6 +426,8 @@ class ShotModel {
         sinLaunch = sin(a)
         rowBuilt.fill(false)
         rangeDone.fill(false)
+        // Robot mode: never solve here. Reload the table or rebuild in the background.
+        if (nonBlocking && !adoptTable()) startBuild()
     }
 
     private fun syncRange() {
@@ -293,6 +449,9 @@ class ShotModel {
         if (!a.isFinite() || a > MAX_APPROACH_DEG) return Double.NaN
         val r = (a / ROW_STEP_DEG + 0.5).toInt().coerceIn(0, ROWS - 1)
         if (!rangeDone[r]) {
+            // The scan reads rows r0 and r0 + 1; not built yet (robot mode): unknown, not cached.
+            val r0 = min(r, ROWS - 2)
+            if (!rowReady(r0) || !rowReady(r0 + 1)) return Double.NaN
             var lo = Double.NaN
             var hi = Double.NaN
             val phi = r * ROW_STEP_DEG
@@ -326,8 +485,7 @@ class ShotModel {
         val r0 = min(fr.toInt(), ROWS - 2)
         val u = fc - c0
         val v = fr - r0
-        ensureRow(r0)
-        ensureRow(r0 + 1)
+        if (!rowReady(r0) || !rowReady(r0 + 1)) return false
         val i00 = r0 * COLS + c0
         val i01 = i00 + 1
         val i10 = i00 + COLS
@@ -342,8 +500,7 @@ class ShotModel {
         return lookHi > lookLo
     }
 
-    private fun ensureRow(r: Int) {
-        if (rowBuilt[r]) return
+    private fun computeRow(r: Int) {
         val phi = r * ROW_STEP_DEG
         for (c in 0 until COLS) {
             solveWindow(MIN_DIST_IN + c * COL_STEP_IN, phi)
@@ -574,6 +731,21 @@ class ShotModel {
         private const val GEOM_FIELDS = 11
         private const val RANGE_FIELDS = 3 + GEOM_FIELDS
 
+        /** Bump when the cache layout or the solver changes in a way the constants do not show. */
+        const val TABLE_FORMAT = 1
+        private const val FNV_OFFSET = -0x340d631b7bdddcdbL // 0xcbf29ce484222325
+        private const val FNV_PRIME = 0x100000001b3L
+
+        private fun mix(h: Long, v: Double): Long {
+            var x = h
+            var bits = java.lang.Double.doubleToLongBits(v)
+            for (i in 0 until 8) {
+                x = (x xor (bits and 0xff)) * FNV_PRIME
+                bits = bits ushr 8
+            }
+            return x
+        }
+
         /** Distance between segments P0P1 and Q0Q1 (Ericson, Real-Time Collision Detection 5.1.9). */
         @JvmStatic
         fun segSeg(
@@ -628,6 +800,12 @@ class ShotModel {
  */
 object ShotEnvelope {
     @JvmField val model = ShotModel()
+
+    /**
+     * Robot init (the Shooter calls it): the precomputed table if it matches `shot.*`, else a
+     * background build; queries never solve in the loop from then on ([ShotModel.startNonBlocking]).
+     */
+    fun prepare(): Boolean = model.startNonBlocking()
 
     val minRangeIn: Double get() = model.minRangeIn
     val maxRangeIn: Double get() = model.maxRangeIn

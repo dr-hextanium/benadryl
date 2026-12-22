@@ -92,6 +92,8 @@ class BuilderAuto : LinearOpMode() {
             customSteps = loaded.config.steps.takeIf { loaded.config.preset == Preset.CUSTOM },
         )
         // Both CELLs' shot poses now, not on the first TIP mid-match (a grid search in the loop).
+        // A shot table still building in the background (shot.* geometry changed) is waited for here.
+        if (!ShotEnvelope.model.awaitReady(SHOT_TABLE_WAIT_MS)) Robot.warn("shot table still building: shot poses wait for it")
         ShotEnvelope.warm()
         val notes = (loaded.warnings + Robot.warnings.map { "!! $it" })
             .map { "<small><font color=\"#909090\">${it.replace("<", "&lt;")}</font></small>" }
@@ -106,6 +108,7 @@ class BuilderAuto : LinearOpMode() {
         }
         val alliance = state.alliance
         val config = state.config
+        ShotEnvelope.model.awaitReady(SHOT_TABLE_WAIT_MS)
         ShotEnvelope.warm() // settings may have changed during INIT
 
         // Every exit path from here saves the HIVE state and (in Robot.stop) the pose.
@@ -262,6 +265,8 @@ class BuilderAuto : LinearOpMode() {
         /** Match telemetry at 250 ms (docs/ARCHITECTURE.md loop-time rules). */
         const val TELEMETRY_INTERVAL_MS = 250.0
         const val LOG_LINES = 8
+        /** Longest INIT wait for a background shot table build (shot.* geometry changed), ms. */
+        const val SHOT_TABLE_WAIT_MS = 20_000L
     }
 
     /** Warns when the plan shoots but no pose on our half is inside the shot envelope (ShotEnvelope). */

@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.teamcode.control.CurrentLimiter
 import org.firstinspires.ftc.teamcode.control.ShotEnvelope
+import org.firstinspires.ftc.teamcode.control.ShotModel
 import org.firstinspires.ftc.teamcode.control.ShotTable
 import org.firstinspires.ftc.teamcode.control.TimeSource
 import org.firstinspires.ftc.teamcode.core.Devices
@@ -279,10 +280,11 @@ object ShooterConfig {
      * Flywheel rpm of [preset]: the center of the shot model's scoring window ([ShotEnvelope]) at
      * the preset distance, straight on, clamped into the envelope and capped at its maxRpm.
      * Follows `shot.*` retuning, no stored rpm. An unusable model (no window) gives its maxRpm, so
-     * the fallback still spins.
+     * the fallback still spins. While the robot's model is still building its table in the
+     * background (geometry changed), the last good value, or [DEFAULT_NEAR_RPM] / [DEFAULT_FAR_RPM].
      */
-    fun presetRpm(preset: ShotPreset): Double {
-        val model = ShotEnvelope.model
+    @JvmOverloads
+    fun presetRpm(preset: ShotPreset, model: ShotModel = ShotEnvelope.model): Double {
         var d = when (preset) {
             ShotPreset.NEAR -> nearDistanceIn
             ShotPreset.FAR -> farDistanceIn
@@ -290,10 +292,27 @@ object ShooterConfig {
         val lo = model.minRangeIn
         val hi = model.maxRangeIn
         if (lo.isFinite() && hi.isFinite()) d = d.coerceIn(lo, hi)
-        val cap = if (model.maxRpm.isFinite() && model.maxRpm > 0.0) model.maxRpm else FlywheelMath.MAX_FLYWHEEL_RPM
         val rpm = model.flywheelRpm(d)
-        return if (rpm.isFinite() && rpm > 0.0) minOf(rpm, cap) else cap
+        val cap = if (model.maxRpm.isFinite() && model.maxRpm > 0.0) model.maxRpm else FlywheelMath.MAX_FLYWHEEL_RPM
+        if (rpm.isFinite() && rpm > 0.0) {
+            val out = minOf(rpm, cap)
+            if (model === ShotEnvelope.model) lastPresetRpm[preset.ordinal] = out
+            return out
+        }
+        if (model.isNonBlocking && !model.isReady) {
+            val last = if (model === ShotEnvelope.model) lastPresetRpm[preset.ordinal] else Double.NaN
+            if (last.isFinite()) return last
+            return minOf(if (preset == ShotPreset.NEAR) DEFAULT_NEAR_RPM else DEFAULT_FAR_RPM, cap)
+        }
+        return cap
     }
+
+    private val lastPresetRpm = DoubleArray(ShotPreset.values().size) { Double.NaN }
+
+    /** NEAR preset rpm with the default shot model, used only while its table is not built yet. */
+    const val DEFAULT_NEAR_RPM = 3020.0
+    /** FAR preset rpm with the default shot model, used only while its table is not built yet. */
+    const val DEFAULT_FAR_RPM = 3190.0
 
     /** True once any lut slot holds a measured point (the Shot Table Tuner or a hand edit). */
     fun hasMeasuredTable(): Boolean =
@@ -391,10 +410,11 @@ class Shooter(
     private val faultSignal = FaultSignal { Feedback.signal(FeedbackEvent.SHOOTER_FAULT) }
     private val jamParams = ShooterGuard.JamParams()
     private val deadParams = DeadSensorDetector.Params()
-    private var shotTable: ShotTable = ShooterConfig.buildShotTable().also {
-        // Build the whole shot-model cache now, at init: AimSolver's range check reads any row of
-        // it from the loop, and a lazy row build there would stall a loop.
-        ShotEnvelope.model.prepare()
+    private var shotTable: ShotTable = run {
+        // Shot model cache at init: the precomputed table (fast), or a background build when
+        // shot.* geometry differs from it. Nothing is ever solved in the loop from here on.
+        if (!ShotEnvelope.prepare()) Robot.warn("shot.* geometry differs from the shot table: building it in the background (presets until done)")
+        ShooterConfig.buildShotTable()
     }
 
     // Requests

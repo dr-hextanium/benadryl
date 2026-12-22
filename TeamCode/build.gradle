@@ -29,6 +29,11 @@ android {
         // android.jar stubs return defaults instead of throwing "not mocked". Tests use hand-rolled
         // fakes; this is only a safety net and does not affect the APK.
         unitTests.returnDefaultValues = true
+        // Shot model table regeneration (README, "Shot table"):
+        // ./gradlew :TeamCode:testDebugUnitTest --tests '*ShotModelTableTest*' -PregenShotTable=true
+        unitTests.all {
+            systemProperty 'regenShotTable', project.findProperty('regenShotTable') ?: 'false'
+        }
     }
 }
 

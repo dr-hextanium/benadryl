@@ -64,6 +64,9 @@ object ShotEnvelope {
     @Synchronized
     fun bestPose(alliance: Alliance, role: CellRole): FieldPose? {
         // Searched in the red frame and rotated, so blue is exactly red rotated (the field is).
+        // The robot's model may still be building its table in the background: then nothing is in
+        // range yet, so do not search (or cache a wrong "no pose").
+        if (!model.isReady) return null
         val key = key(role)
         // A null result is cached too: without that every call would re-run the grid search.
         val red = if (cache.containsKey(key)) cache[key] else search(Alliance.RED, role).also { cache[key] = it }

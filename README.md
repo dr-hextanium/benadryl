@@ -265,6 +265,7 @@ Do these **in order**. Each step names its OpMode, what to watch, where the resu
   - Done when: the fit agrees with nearly every shot, and shots score from every distance with rpm trim at 0 in **Teleop Red**.
   - `shooter.nearDistanceIn` (50 in) and `shooter.farDistanceIn` (90 in) are the gamepad2 NEAR/FAR presets used when AIM is off. Their rpm is the model's window center at that distance, so they follow the fitted slip.
   - Afterwards regenerate docs/AUTO.md (command at its top) so the AUTO numbers use the measured slip.
+  - Slip, `shot.maxRpm` and `shot.minWindowRpm` changes are free. A changed **geometry** tunable (`shot.launchAngleDeg`, `shot.exitHeightIn`, `shot.opening*`, `shot.cellDepthIn`, `shot.ballRadiusIn`, `shot.dragPerIn`, `shot.edgeMarginIn`, `shot.wallRestitution`) no longer matches the precomputed shot table: the robot builds it in the background (a few seconds; the Driver Station warns), and until it is done AIM reads out of range and the shooter uses the NEAR/FAR presets. A fitted launch angle triggers this too. To make it instant again, put the value in the `ShotModel` default and regenerate the table (section 10.4).
 
 - [ ] **7. Intake jam.** OpMode: **Intake Jam Tune** (Tune). Three runs: FREE (empty), LOADED (feed POLLEN continuously, press cross), STALL (wedge the rollers, hands clear).
   - Saves: `intake.jamThresholdAmps`, `intake.jamStallMs`, `intake.jamBlankingMs`.
@@ -600,6 +601,13 @@ Other folders: `config/` (robot configuration, Limelight field map), `docs/` (ev
 ```
 
 Tests check, among other things, that `config/benadryl.xml` matches `HardwareNames`, that the Limelight field map matches `FieldMap`, and that every auto preset is rule-legal in the simulator on both alliances.
+
+**Shot table.** `control/ShotModelTable.kt` is generated: the shot model's rpm windows for the default `shot.*` geometry, loaded at init in about 2 ms instead of solving 1200 shots on the Control Hub. `ShotModelTableTest` fails when it no longer matches the model (a geometry default, a grid constant or the solver changed). Regenerate it, then run the tests again and commit the file:
+
+```
+./gradlew :TeamCode:testDebugUnitTest --tests '*ShotModelTableTest*' -PregenShotTable=true
+./gradlew :TeamCode:testDebugUnitTest
+```
 
 ---
 
