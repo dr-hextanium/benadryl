@@ -43,6 +43,12 @@ object DriveConfig {
 
     @JvmField var brakeInTeleop = true
 
+    /**
+     * Teleop robot-frame strafe power per unit of strafe command, so a full strafe matches a full
+     * forward in speed (Drive Feedforward Tune: strafe kV / forward kV). 1 = no correction.
+     */
+    @JvmField var strafeMultiplier = 1.0
+
     /** Good loops (usable pose, trusted heading) before a direct-drive fallback hands back to Pedro. */
     @JvmField var resumeLoops = 25
 
@@ -61,6 +67,7 @@ object DriveConfig {
         Tunables.register("drive.poseRecoverLoops", ::poseRecoverLoops)
         Tunables.register("drive.brakeInTeleop", ::brakeInTeleop)
         Tunables.register("drive.resumeLoops", ::resumeLoops)
+        Tunables.register("drive.strafeMultiplier", ::strafeMultiplier)
     }
 }
 
@@ -327,7 +334,7 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
         when (fallbackMode) {
             DriveFallback.Mode.ZEROED -> return // follower stopped: Robot's follower.update() writes 0
             DriveFallback.Mode.DIRECT -> {
-                direct?.drive(outForward, outStrafe, outTurn)
+                direct?.drive(outForward, StrafeScale.apply(outStrafe, DriveConfig.strafeMultiplier), outTurn)
                 return
             }
             DriveFallback.Mode.FOLLOWER -> {}
@@ -340,7 +347,8 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
             outForward, outStrafe, outTurn, robotCentric, headingRad,
             if (robotCentric) 0.0 else headingOffsetRad, teleopOut,
         )
-        f.manual(DrivePowers(teleopOut[TeleopFrame.FORWARD], teleopOut[TeleopFrame.STRAFE], teleopOut[TeleopFrame.TURN]))
+        val strafe = StrafeScale.apply(teleopOut[TeleopFrame.STRAFE], DriveConfig.strafeMultiplier)
+        f.manual(DrivePowers(teleopOut[TeleopFrame.FORWARD], strafe, teleopOut[TeleopFrame.TURN]))
     }
 
     override fun telemetry(telemetry: Telemetry) {

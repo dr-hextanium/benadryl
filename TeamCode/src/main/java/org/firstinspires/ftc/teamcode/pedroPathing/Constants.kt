@@ -43,8 +43,8 @@ import java.util.OptionalDouble
  *   next segment or release, so a shared config could leak a speed cap into the next OpMode.
  * - Every ConfigVar is read once in [createFollower] ([requireComplete]), so a missing or invalid
  *   value fails at init (Drive.create turns that into an ABSENT drive), not at the first path.
- * - Drive motor directions come from the MotorDirectionWizard keys (`fl.reversed` and so on), read
- *   with [Tunables.stored].
+ * - Drive motor directions come from [DriveMotorDirections] (`frontLeft.reversed` and so on),
+ *   written by the Motor Direction Wizard and the Mecanum Tuner.
  *
  * FORESIGHT VALUES ARE PLACEHOLDERS (docs example robot) until AutoTune's Foresight procedure has
  * been run and saved ([foresightTuned]). Until then every auto path is capped at
@@ -170,9 +170,6 @@ object Constants {
 
     /** BRAKE zero-power mode in manual (teleop) driving. Autos run FLOAT and brake with active power. */
     @JvmField var useBrakeModeInTeleOp = true
-
-    private const val DEFAULT_LEFT_REVERSED = true
-    private const val DEFAULT_RIGHT_REVERSED = false
 
     // =============================================================== Pinpoint localizer
     /**
@@ -383,22 +380,38 @@ object Constants {
 
     /**
      * Drive motor direction exactly as handed to Pedro, for code that drives the wheels without
-     * the follower (subsystem.DirectMecanum). Unknown names get the right-side default.
+     * the follower (subsystem.DirectMecanum, SafeLeavePark). Unknown names get FORWARD.
      */
-    fun driveMotorDirection(motorName: String): DcMotorSimple.Direction = direction(
-        motorName,
-        if (motorName == HardwareNames.Drive.FRONT_LEFT || motorName == HardwareNames.Drive.BACK_LEFT) {
-            DEFAULT_LEFT_REVERSED
-        } else {
-            DEFAULT_RIGHT_REVERSED
-        },
-    )
-
-    private fun direction(motorName: String, defaultReversed: Boolean): DcMotorSimple.Direction {
-        val reversed = Tunables.stored("$motorName.reversed") as? Boolean ?: defaultReversed
+    fun driveMotorDirection(motorName: String): DcMotorSimple.Direction {
+        val reversed = when (motorName) {
+            HardwareNames.Drive.FRONT_LEFT -> DriveMotorDirections.frontLeftReversed
+            HardwareNames.Drive.FRONT_RIGHT -> DriveMotorDirections.frontRightReversed
+            HardwareNames.Drive.BACK_LEFT -> DriveMotorDirections.backLeftReversed
+            HardwareNames.Drive.BACK_RIGHT -> DriveMotorDirections.backRightReversed
+            else -> false
+        }
         return if (reversed) DcMotorSimple.Direction.REVERSE else DcMotorSimple.Direction.FORWARD
     }
 
     private fun encoderDirection(reversed: Boolean): GoBildaPinpointDriver.EncoderDirection =
         if (reversed) GoBildaPinpointDriver.EncoderDirection.REVERSED else GoBildaPinpointDriver.EncoderDirection.FORWARD
+}
+
+/**
+ * Drive motor directions, keys `<motor config name>.reversed`, written by the Motor Direction
+ * Wizard and the Mecanum Tuner. Left side reversed by default.
+ */
+@Configurable
+object DriveMotorDirections {
+    @JvmField var frontLeftReversed = true
+    @JvmField var backLeftReversed = true
+    @JvmField var frontRightReversed = false
+    @JvmField var backRightReversed = false
+
+    init {
+        Tunables.register("${HardwareNames.Drive.FRONT_LEFT}.reversed", ::frontLeftReversed)
+        Tunables.register("${HardwareNames.Drive.BACK_LEFT}.reversed", ::backLeftReversed)
+        Tunables.register("${HardwareNames.Drive.FRONT_RIGHT}.reversed", ::frontRightReversed)
+        Tunables.register("${HardwareNames.Drive.BACK_RIGHT}.reversed", ::backRightReversed)
+    }
 }

@@ -69,7 +69,7 @@ class BuilderAuto : LinearOpMode() {
         val intake = Intake(hardwareMap)
         Robot.register(drive, shooter, feeder, turret, intake)
         Robot.reset()
-        tunables.error?.let { Robot.warn("tuning.json unreadable, defaults in use: $it") }
+        tunables.error?.let { Robot.warn("tuning.json: $it") }
         val light = Devices.optional(hardwareMap, Servo::class.java, HardwareNames.Lights.LED)
         Feedback.attach(gamepad1, light?.let { IndicatorLights.goBilda(it) })
         val follower = drive.follower?.let { f -> PedroPathFollower(f) { drive.poseValid } }

@@ -327,7 +327,7 @@ class VelocitySanity {
  * the raw speed stays within [maxRpm] of zero (or NaN) for [deadSec]. Latches until [reset]. Keep
  * `deadSec` shorter than the stall time so the shooter falls back to open loop instead of cutting
  * power on a STALL. A jammed wheel (0 rpm while powered) reads the same and also lands here: it
- * runs open loop and keeps drawing current unless `shooter.overcurrentAmps` is set (off by default).
+ * runs open loop until the overcurrent cutoff (`shooter.overcurrentAmps`, on by default) cuts it.
  */
 class DeadSensorDetector {
     var isDead: Boolean = false

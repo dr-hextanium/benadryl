@@ -14,6 +14,7 @@ import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.Identification
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.PingPongTraverse
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.PowerVelocity
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.SettleDetector
+import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TunerKeys
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.sweepLevels
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TelemetryMenu
 import kotlin.math.abs
@@ -26,8 +27,10 @@ import kotlin.math.abs
  *
  * For each axis (forward, then strafe right) and each power level, the robot drives one traverse
  * out and one back (ping-pong, so it stays in place), and the settled speed is recorded.
- * Two-direction fits give, under `<prefix>.`: `kS`, `kV` (forward), `strafeKS`, `strafeKV`, and
- * `strafeMultiplier = strafeKV / kV` (scale a strafe command by this to match forward speed).
+ * Two-direction fits give `kS`, `kV` (forward) and strafe `kS`, `kV`, shown only: Pedro's own
+ * constants drive the paths and no code reads these. Saved, only when a Pinpoint measured the
+ * speed: `drive.strafeMultiplier = strafe kV / forward kV`, which teleop applies to the strafe
+ * command to match forward speed.
  *
  * Speed source: a Pinpoint, if picked, measures real robot speed in inches per second
  * (`velocityInches = true`), including mecanum roller slip on strafes. Without one, wheel encoder
@@ -57,7 +60,6 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
         val reverseLeftBack = form.toggle("Reverse left back", true)
         val reverseRightBack = form.toggle("Reverse right back", false)
         val pinpoint = form.device("Pinpoint (speed)", hardwareMap, GoBildaPinpointDriver::class.java, optional = true)
-        val prefix = form.choice("Key prefix", PREFIXES)
         val sweepMin = form.number("Sweep min power", 0.15, 0.05, 0.05, 0.9)
         val sweepMax = form.number("Sweep max power", 0.6, 0.05, 0.1, 1.0)
         val sweepSteps = form.number("Sweep steps", 4.0, 1.0, 2.0, 8.0, "%.0f")
@@ -74,7 +76,6 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
     private lateinit var settings: Settings
     private lateinit var motors: List<DcMotorEx>
     private var pinpoint: GoBildaPinpointDriver? = null
-    private lateinit var prefix: String
 
     private var axis = Axis.FORWARD
     private var powers: List<Double> = emptyList()
@@ -118,7 +119,6 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
             motor.power = 0.0
         }
         pinpoint = settings.pinpoint.selected?.device?.also { it.resetPosAndIMU() }
-        prefix = settings.prefix.selected
         val rated = motors[0].motorType.achieveableMaxTicksPerSecond
         safety.maxSpeed = if (rated > 0.0) rated * OVERSPEED_MARGIN else Double.POSITIVE_INFINITY
         safety.maxCurrentAmps = settings.abortCurrent.value
@@ -232,9 +232,8 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
         }
         if (axis == Axis.FORWARD) {
             forwardKV = fit.kV
-            results.put("$prefix.kS", fit.kS)
-            results.put("$prefix.kV", fit.kV)
-            results.put("$prefix.velocityInches", pinpoint != null)
+            results.measured("forward kS", fit.kS)
+            results.measured(if (pinpoint != null) "forward kV (per in/s)" else "forward kV (per tick/s)", fit.kV)
             axis = Axis.STRAFE
             levelIndex = 0
             direction = 1.0
@@ -245,9 +244,13 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
             beginStop()
             return
         }
-        results.put("$prefix.strafeKS", fit.kS)
-        results.put("$prefix.strafeKV", fit.kV)
-        if (forwardKV > 0.0) results.put("$prefix.strafeMultiplier", fit.kV / forwardKV)
+        results.measured("strafe kS", fit.kS)
+        results.measured(if (pinpoint != null) "strafe kV (per in/s)" else "strafe kV (per tick/s)", fit.kV)
+        if (forwardKV > 0.0) {
+            // Wheel encoders cannot see roller slip, so only a Pinpoint run measures the real ratio.
+            if (pinpoint != null) results.put(TunerKeys.DRIVE_STRAFE_MULTIPLIER, fit.kV / forwardKV)
+            else results.measured("strafe multiplier (wheel encoders, no slip)", fit.kV / forwardKV)
+        }
         finish("Done. Cross saves. Run Pedro's tuners for path-following constants.")
     }
 
@@ -268,8 +271,6 @@ class DriveFeedforwardTune : AutoTuneOpMode("Drive Feedforward Tune") {
     }
 
     companion object {
-        val PREFIXES = listOf("drive")
-
         const val OVERSPEED_MARGIN = 1.1
         const val HARD_DISTANCE_FACTOR = 1.5
         const val STOP_SEC = 0.4

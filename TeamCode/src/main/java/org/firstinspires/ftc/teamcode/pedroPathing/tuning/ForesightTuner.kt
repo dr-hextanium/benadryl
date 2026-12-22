@@ -18,6 +18,7 @@ import java.util.function.Function
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TunerKeys
 
 /**
  * Kotlin port of Quickstart master (d06a187) procedures/ForesightTuner.java: heading braking and
@@ -130,24 +131,24 @@ class ForesightTuner(
         result("brake kV", brake)
 
         val saved = TuningResults.save(mapOf(
-            "pedro.maxForwardVelocity" to forwardVelocity,
-            "pedro.maxStrafeVelocity" to strafeVelocity,
-            "pedro.naturalForwardDeceleration" to forwardDeceleration,
-            "pedro.naturalStrafeDeceleration" to strafeDeceleration,
-            "pedro.headingBrakeLinear" to headingLinear,
-            "pedro.headingBrakeQuadratic" to headingQuadratic,
-            "pedro.foresightHeadingP" to heading,
-            "pedro.forwardBrakeLinear" to forwardLinear,
-            "pedro.forwardBrakeQuadratic" to forwardQuadratic,
-            "pedro.strafeBrakeLinear" to strafeLinear,
-            "pedro.strafeBrakeQuadratic" to strafeQuadratic,
-            "pedro.forwardTranslationalPrimaryP" to forwardTranslationalPrimary,
-            "pedro.forwardTranslationalSecondaryP" to forwardTranslationalSecondary,
-            "pedro.strafeTranslationalPrimaryP" to strafeTranslationalPrimary,
-            "pedro.strafeTranslationalSecondaryP" to strafeTranslationalSecondary,
-            "pedro.coastKV" to coast,
-            "pedro.brakeKV" to brake,
-            "pedro.foresightTuned" to true,
+            TunerKeys.PEDRO_MAX_FORWARD_VELOCITY to forwardVelocity,
+            TunerKeys.PEDRO_MAX_STRAFE_VELOCITY to strafeVelocity,
+            TunerKeys.PEDRO_NATURAL_FORWARD_DECELERATION to forwardDeceleration,
+            TunerKeys.PEDRO_NATURAL_STRAFE_DECELERATION to strafeDeceleration,
+            TunerKeys.PEDRO_HEADING_BRAKE_LINEAR to headingLinear,
+            TunerKeys.PEDRO_HEADING_BRAKE_QUADRATIC to headingQuadratic,
+            TunerKeys.PEDRO_FORESIGHT_HEADING_P to heading,
+            TunerKeys.PEDRO_FORWARD_BRAKE_LINEAR to forwardLinear,
+            TunerKeys.PEDRO_FORWARD_BRAKE_QUADRATIC to forwardQuadratic,
+            TunerKeys.PEDRO_STRAFE_BRAKE_LINEAR to strafeLinear,
+            TunerKeys.PEDRO_STRAFE_BRAKE_QUADRATIC to strafeQuadratic,
+            TunerKeys.PEDRO_FORWARD_TRANSLATIONAL_PRIMARY_P to forwardTranslationalPrimary,
+            TunerKeys.PEDRO_FORWARD_TRANSLATIONAL_SECONDARY_P to forwardTranslationalSecondary,
+            TunerKeys.PEDRO_STRAFE_TRANSLATIONAL_PRIMARY_P to strafeTranslationalPrimary,
+            TunerKeys.PEDRO_STRAFE_TRANSLATIONAL_SECONDARY_P to strafeTranslationalSecondary,
+            TunerKeys.PEDRO_COAST_KV to coast,
+            TunerKeys.PEDRO_BRAKE_KV to brake,
+            TunerKeys.PEDRO_FORESIGHT_TUNED to true,
         ))
         result("tuning.json", TuningResults.status(saved))
 

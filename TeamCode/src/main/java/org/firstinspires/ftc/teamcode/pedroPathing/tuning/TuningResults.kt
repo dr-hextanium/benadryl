@@ -8,15 +8,21 @@ import org.firstinspires.ftc.teamcode.core.Tunables
  * pastes generated config code. The AutoTune web UI still shows the generated code.
  */
 object TuningResults {
+    /** A load problem (corrupt file moved aside) from [begin], shown once by [status]. */
+    private var loadError: String? = null
+
     /** Load tuning.json first, so a procedure starts from the saved values. */
     fun begin() {
-        Tunables.load()
+        loadError = Tunables.load().error
     }
 
-    /** Saves all [values] (keys `pedro.*`, `fl.reversed`, ...) in one write. False if the file could not be written. */
+    /** Saves all [values] (catalog keys from TunerKeys) in one write. False if the file could not be written. */
     fun save(values: Map<String, Any>): Boolean = Tunables.save(values)
 
     /** Text for the procedure's results panel. */
-    fun status(saved: Boolean): String =
-        if (saved) "saved to tuning.json, used at the next init" else "SAVE FAILED (tuning.json unreadable?), paste the code instead"
+    fun status(saved: Boolean): String {
+        val base = if (saved) "saved to tuning.json, used at the next init" else "SAVE FAILED (tuning.json unwritable?), paste the code instead"
+        val notice = listOfNotNull(loadError.also { loadError = null }, Tunables.takeNotice())
+        return if (notice.isEmpty()) base else notice.joinToString("; ") + ". " + base
+    }
 }

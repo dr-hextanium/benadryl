@@ -20,8 +20,10 @@ import kotlin.math.max
 import kotlin.math.sign
 
 /**
- * Self-tuner for an encoder-driven position mechanism (turret, arm, slide, lift). Results, saved
- * under `<prefix>.` in encoder ticks:
+ * Self-tuner for an encoder-driven position mechanism (arm, slide, lift), in encoder ticks.
+ * Results are SHOWN, not saved: this robot has no motor-driven position mechanism (the turret and
+ * the Depollinator arm are servos), so no code would read them. When one is added, register its
+ * keys in its config, add them to TunerKeys, and save them from here.
  *
  * 1. LIMITS: jog (deadman + left stick) to the FIRST end and press cross, then to the SECOND end
  *    and press cross. For arms and slides the first end must be the bottom, so + is up. The jog
@@ -55,7 +57,6 @@ class PositionMechanismAutoTune : AutoTuneOpMode("Position Mechanism Auto-Tune")
         val reverseA = form.toggle("Reverse A", false)
         val reverseB = form.toggle("Reverse B", false)
         val encoder = form.choice("Encoder", EncoderSource.labels)
-        val prefix = form.choice("Key prefix", PREFIXES)
         val gravity = form.choice("Gravity", Gravity.entries.map { it.label })
         val jogPower = form.number("Jog power", 0.3, 0.05, 0.05, 0.8)
         val sweepMin = form.number("Sweep min power", 0.15, 0.01, 0.02, 0.9)
@@ -78,7 +79,6 @@ class PositionMechanismAutoTune : AutoTuneOpMode("Position Mechanism Auto-Tune")
 
     private lateinit var settings: Settings
     private lateinit var group: MotorGroup
-    private lateinit var prefix: String
     private lateinit var gravity: Gravity
     private var phase = Phase.MARK_FIRST
 
@@ -141,7 +141,6 @@ class PositionMechanismAutoTune : AutoTuneOpMode("Position Mechanism Auto-Tune")
         group = MotorGroup(a, b, settings.reverseA.value, settings.reverseB.value, source)
         register(group)
         group.configure(ZeroPowerBehavior.BRAKE)
-        prefix = settings.prefix.selected
         gravity = Gravity.entries.first { it.label == settings.gravity.selected }
         ticksPerRev = settings.ticksPerRev.value.takeIf { it > 0.0 } ?: a.motorType.ticksPerRev
         safety.maxSpeed = settings.overspeed.value.takeIf { it > 0.0 }
@@ -247,12 +246,12 @@ class PositionMechanismAutoTune : AutoTuneOpMode("Position Mechanism Auto-Tune")
         safety.maxPosition = span + hardMargin
         bandLow = settings.edgeMargin.value * span
         bandHigh = span - bandLow
-        results.put("$prefix.minTicks", 0.0)
-        results.put("$prefix.maxTicks", span)
+        results.measured("minTicks", 0.0)
+        results.measured("maxTicks", span)
         // powerSign is relative to the form's Reverse settings, so fold them in.
-        results.put("$prefix.reversedA", settings.reverseA.value xor (powerSign < 0.0))
+        results.measured("reversedA", settings.reverseA.value xor (powerSign < 0.0))
         if (settings.motorB.selected != null) {
-            results.put("$prefix.reversedB", settings.reverseB.value xor (powerSign < 0.0))
+            results.measured("reversedB", settings.reverseB.value xor (powerSign < 0.0))
         }
         if (gravity == Gravity.ARM) {
             phase = Phase.MARK_HORIZONTAL
@@ -317,8 +316,8 @@ class PositionMechanismAutoTune : AutoTuneOpMode("Position Mechanism Auto-Tune")
                     kS = (it.kSPositive + it.kSNegative) / 2.0
                 } else {
                     kS = it.kS
-                    results.put("$prefix.kSPositive", it.kSPositive)
-                    results.put("$prefix.kSNegative", it.kSNegative)
+                    results.measured("kSPositive", it.kSPositive)
+                    results.measured("kSNegative", it.kSNegative)
                 }
             }
         }
@@ -330,12 +329,12 @@ class PositionMechanismAutoTune : AutoTuneOpMode("Position Mechanism Auto-Tune")
             abort("fitted kV %.3g is not positive; check the sweep powers.".format(kV))
             return
         }
-        results.put("$prefix.kS", kS)
-        results.put("$prefix.kV", kV)
-        if (gravity != Gravity.NONE) results.put("$prefix.kG", kG)
+        results.measured("kS", kS)
+        results.measured("kV", kV)
+        if (gravity != Gravity.NONE) results.measured("kG", kG)
         if (gravity == Gravity.ARM) {
-            results.put("$prefix.horizontalTicks", horizontalX)
-            results.put("$prefix.ticksPerRev", ticksPerRev)
+            results.measured("horizontalTicks", horizontalX)
+            results.measured("ticksPerRev", ticksPerRev)
         }
         trial = 0
         enterStepMove()
@@ -392,21 +391,21 @@ class PositionMechanismAutoTune : AutoTuneOpMode("Position Mechanism Auto-Tune")
 
     private fun finishSteps(problem: String = "") {
         if (taus.isEmpty()) {
-            finish("$problem No clean step response; kA, kP, kD not found. Cross saves the rest.".trim())
+            finish("$problem No clean step response; kA, kP, kD not found.".trim())
             return
         }
         val kA = Stats.median(taus) * kV
-        results.put("$prefix.kA", kA)
+        results.measured("kA", kA)
         Identification.positionGains(kV, kA, settings.settleSec.value, settings.damping.value)
             .onSuccess {
-                results.put("$prefix.kP", it.kP)
-                results.put("$prefix.kD", it.kD)
+                results.measured("kP", it.kP)
+                results.measured("kD", it.kD)
                 finish(
-                    if (it.kdClamped) "Done (kD clamped to 0: plant already well damped). Cross saves."
-                    else "Done. Cross saves.",
+                    if (it.kdClamped) "Done (kD clamped to 0: plant already well damped)."
+                    else "Done.",
                 )
             }
-            .onFailure { finish("Gain placement failed: ${it.message}. Cross saves the rest.") }
+            .onFailure { finish("Gain placement failed: ${it.message}.") }
     }
 
     override fun TelemetryMenu.body() {
@@ -437,8 +436,6 @@ class PositionMechanismAutoTune : AutoTuneOpMode("Position Mechanism Auto-Tune")
     }
 
     companion object {
-        val PREFIXES = listOf("turret", "arm", "slide", "lift", "hood", "pivot")
-
         const val DEFAULT_RATED_TPS = 2800.0
         const val OVERSPEED_MARGIN = 1.1
         const val MISMATCH_MIN_TPS = 100.0

@@ -8,7 +8,7 @@ import org.firstinspires.ftc.teamcode.opmode.tune.common.TuningStore
  */
 class TuneResults {
     private val values = LinkedHashMap<String, Any>()
-    private val measured = LinkedHashMap<String, Double>()
+    private val measured = LinkedHashMap<String, Any>()
 
     val isEmpty: Boolean get() = values.isEmpty()
 
@@ -25,11 +25,20 @@ class TuneResults {
         measured[label] = value
     }
 
+    fun measured(label: String, value: Boolean) {
+        measured[label] = value
+    }
+
     /** One telemetry line per value. */
     fun lines(): List<String> = values.map { (key, value) ->
         if (value is Double) "%s = %.6g".format(key, value) else "$key = $value"
-    } + measured.map { (label, value) -> "%s = %.6g (not saved)".format(label, value) }
+    } + measured.map { (label, value) ->
+        if (value is Double) "%s = %.6g (not saved)".format(label, value) else "$label = $value (not saved)"
+    }
 
-    fun save(): TuningStore.SaveResult =
-        if (values.isEmpty()) TuningStore.SaveResult(false, "Nothing to save yet.") else TuningStore.putAll(values)
+    fun save(): TuningStore.SaveResult = when {
+        values.isNotEmpty() -> TuningStore.putAll(values)
+        measured.isNotEmpty() -> TuningStore.SaveResult(false, "Nothing to save: no code reads these results.")
+        else -> TuningStore.SaveResult(false, "Nothing to save yet.")
+    }
 }

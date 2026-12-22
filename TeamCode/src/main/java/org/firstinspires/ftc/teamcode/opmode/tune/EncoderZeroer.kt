@@ -5,6 +5,7 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp
 import com.qualcomm.robotcore.hardware.AnalogInput
 import org.firstinspires.ftc.robotcore.external.Telemetry
+import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TunerKeys
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TuningStore
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -12,15 +13,21 @@ import kotlin.math.sin
 
 /**
  * Captures the zero of an analog absolute encoder (Axon, REV through-bore absolute, and similar).
- * Saves to the tuning file, per encoder name:
- * - `<name>.zeroDeg`   raw angle that reads as 0
- * - `<name>.reversed`  true when positive motion should count down
- * - `<name>.minVolts`, `<name>.maxVolts`  output range seen during a full-turn sweep
+ * Saves only for an encoder some code reads ([TunerKeys.encoderKeys]; today the turret's Axon
+ * feedback, `turretEncoder`), in that code's convention:
+ * - zero (cross, with the turret at CENTER) -> `turret.analogZeroServoDeg`: the angle the Turret
+ *   computes (volts / maxVolts x 360, negated when inverted) at that spot
+ * - direction (circle) -> `turret.analogInverted`, and the saved zero flipped to match
+ * - range (square after a sweep) -> `turret.analogMaxVoltage` (the Turret assumes 0 V at the bottom)
+ * Other encoders are shown for checking but nothing is saved for them.
  */
 @TeleOp(name = "Encoder Zeroer", group = "Util")
 class EncoderZeroer : OpMode() {
     private class Encoder(val name: String, val input: AnalogInput) {
+        val keys = TunerKeys.encoderKeys(name)
         var zeroDeg = 0.0
+        /** The reading consumer's zero ([consumerAngleDeg] at the captured spot), once captured. */
+        var consumerZeroDeg: Double? = null
         var reversed = false
         var minVolts = 0.0
         var maxVolts = input.maxVoltage
@@ -34,6 +41,8 @@ class EncoderZeroer : OpMode() {
     private var captureLeft = 0
     private var sumSin = 0.0
     private var sumCos = 0.0
+    private var consumerSin = 0.0
+    private var consumerCos = 0.0
 
     private var sweeping = false
     private var sweepMin = Double.MAX_VALUE
@@ -52,16 +61,16 @@ class EncoderZeroer : OpMode() {
         hubs.forEach { it.bulkCachingMode = LynxModule.BulkCachingMode.MANUAL }
 
         val saved = TuningStore.load()
-        if (saved == null) status = "Tuning file is unreadable. Saves are refused until it is fixed."
+        if (saved == null) status = "Tuning file is corrupt: the first save moves it aside and restores the backup."
         encoders = hardwareMap.getAll(AnalogInput::class.java)
             .distinctBy { System.identityHashCode(it) }
             .map { Encoder(hardwareMap.getNamesOf(it).firstOrNull() ?: it.deviceName, it) }
             .sortedBy { it.name }
         encoders.forEach { encoder ->
-            (saved?.get("${encoder.name}.zeroDeg") as? Double)?.let { encoder.zeroDeg = it }
-            (saved?.get("${encoder.name}.reversed") as? Boolean)?.let { encoder.reversed = it }
-            (saved?.get("${encoder.name}.minVolts") as? Double)?.let { encoder.minVolts = it }
-            (saved?.get("${encoder.name}.maxVolts") as? Double)?.let { encoder.maxVolts = it }
+            val keys = encoder.keys ?: return@forEach
+            (saved?.get(keys.zeroDeg) as? Double)?.let { encoder.consumerZeroDeg = it }
+            (saved?.get(keys.inverted) as? Boolean)?.let { encoder.reversed = it }
+            (saved?.get(keys.maxVoltage) as? Double)?.let { encoder.maxVolts = it }
         }
     }
 
@@ -79,13 +88,14 @@ class EncoderZeroer : OpMode() {
         val volts = encoder.input.voltage
         val rawDeg = rawDegrees(encoder, volts)
         handleInput(encoder)
-        updateCapture(encoder, rawDeg)
+        updateCapture(encoder, rawDeg, consumerAngleDeg(volts, encoder.maxVolts, encoder.reversed))
         if (sweeping) {
             sweepMin = minOf(sweepMin, volts)
             sweepMax = maxOf(sweepMax, volts)
         }
 
         telemetry.addLine("Encoder ${selected + 1}/${encoders.size}: ${encoder.name}")
+        if (encoder.keys == null) telemetry.addLine("No code reads this encoder: nothing is saved for it.")
         telemetry.addLine("dpad L/R select | cross zero here | circle flip direction")
         telemetry.addLine("triangle start/stop range sweep | square save range")
         telemetry.addLine()
@@ -110,10 +120,20 @@ class EncoderZeroer : OpMode() {
             captureLeft = CAPTURE_SAMPLES
             sumSin = 0.0
             sumCos = 0.0
+            consumerSin = 0.0
+            consumerCos = 0.0
         }
         if (pad.circle && !prevCircle) {
             encoder.reversed = !encoder.reversed
-            report(TuningStore.put("${encoder.name}.reversed", encoder.reversed))
+            // Inverting negates the consumer's angle, so its saved zero flips with it.
+            encoder.consumerZeroDeg = encoder.consumerZeroDeg?.let { wrap360(-it) }
+            val keys = encoder.keys
+            if (keys != null) {
+                val values = LinkedHashMap<String, Any>()
+                values[keys.inverted] = encoder.reversed
+                encoder.consumerZeroDeg?.let { values[keys.zeroDeg] = it }
+                report(TuningStore.putAll(values))
+            }
         }
         if (pad.triangle && !prevTriangle) {
             sweeping = !sweeping
@@ -139,15 +159,21 @@ class EncoderZeroer : OpMode() {
     }
 
     /** Averages on the circle so a zero near the 0/360 wrap does not average to 180. */
-    private fun updateCapture(encoder: Encoder, rawDeg: Double) {
+    private fun updateCapture(encoder: Encoder, rawDeg: Double, consumerDeg: Double) {
         if (captureLeft == 0) return
         val rad = Math.toRadians(rawDeg)
         sumSin += sin(rad)
         sumCos += cos(rad)
+        consumerSin += sin(Math.toRadians(consumerDeg))
+        consumerCos += cos(Math.toRadians(consumerDeg))
         captureLeft--
         if (captureLeft == 0) {
             encoder.zeroDeg = wrap360(Math.toDegrees(atan2(sumSin, sumCos)))
-            report(TuningStore.put("${encoder.name}.zeroDeg", encoder.zeroDeg))
+            val zero = wrap360(Math.toDegrees(atan2(consumerSin, consumerCos)))
+            encoder.consumerZeroDeg = zero
+            val keys = encoder.keys
+            status = if (keys == null) "Zero shown only: no code reads ${encoder.name}." else ""
+            if (keys != null) report(TuningStore.put(keys.zeroDeg, zero))
         }
     }
 
@@ -159,11 +185,13 @@ class EncoderZeroer : OpMode() {
         sweeping = false
         encoder.minVolts = sweepMin
         encoder.maxVolts = sweepMax
-        report(
-            TuningStore.putAll(
-                mapOf("${encoder.name}.minVolts" to sweepMin, "${encoder.name}.maxVolts" to sweepMax),
-            ),
-        )
+        val keys = encoder.keys
+        if (keys == null) {
+            status = "Range shown only: no code reads ${encoder.name}."
+            return
+        }
+        report(TuningStore.put(keys.maxVoltage, sweepMax))
+        if (sweepMin > MIN_VOLTS_WARN) status += " (bottom %.2f V: the turret assumes 0 V)".format(sweepMin)
     }
 
     private fun report(result: TuningStore.SaveResult) {
@@ -180,10 +208,21 @@ class EncoderZeroer : OpMode() {
         return if (encoder.reversed) wrap360(-delta) else delta
     }
 
-    private fun wrap360(deg: Double): Double = ((deg % 360.0) + 360.0) % 360.0
+    companion object {
+        private const val CAPTURE_SAMPLES = 50
+        private const val MIN_SWEEP_SPAN_VOLTS = 1.0
+        private const val MIN_VOLTS_WARN = 0.1
 
-    private companion object {
-        const val CAPTURE_SAMPLES = 50
-        const val MIN_SWEEP_SPAN_VOLTS = 1.0
+        /**
+         * The angle the reading code computes (core.io.AnalogEncoder with no offset): volts over
+         * [maxVolts] as a turn, negated when [inverted], in [0, 360).
+         */
+        fun consumerAngleDeg(volts: Double, maxVolts: Double, inverted: Boolean): Double {
+            if (!volts.isFinite() || maxVolts <= 0.0) return 0.0
+            val raw = (volts / maxVolts).coerceIn(0.0, 1.0) * 360.0
+            return wrap360(if (inverted) -raw else raw)
+        }
+
+        fun wrap360(deg: Double): Double = ((deg % 360.0) + 360.0) % 360.0
     }
 }

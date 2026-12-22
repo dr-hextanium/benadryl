@@ -57,13 +57,17 @@ class TuningStoreDelegationTest {
     }
 
     @Test
-    fun corruptFileIsNeverOverwritten() {
+    fun corruptFileIsMovedAsideAndTheSaveSaysSoOnce() {
         file.writeText("{ not json")
         assertNull(TuningStore.load())
         val result = TuningStore.put("shooter.kV", 1.0)
-        assertFalse(result.ok)
+        assertTrue(result.message, result.ok)
         assertTrue(result.message.contains("corrupt"))
-        assertEquals("{ not json", file.readText())
+        val moved = tmp.root.listFiles()!!.single { it.name.startsWith("tuning.corrupt-") }
+        assertEquals("{ not json", moved.readText())
+        assertEquals(1.0, TuningStore.getDouble("shooter.kV")!!, 0.0)
+        val again = TuningStore.put("shooter.kV", 2.0)
+        assertFalse(again.message.contains("corrupt"))
     }
 
     @Test

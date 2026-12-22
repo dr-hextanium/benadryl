@@ -37,7 +37,7 @@ import org.firstinspires.ftc.teamcode.pedroPathing.tuning.Tests
 import java.util.function.Function
 import java.util.function.Supplier
 
-/** Benadryl's drivetrain, from Constants (directions from the saved `fl.reversed` keys). */
+/** Benadryl's drivetrain, from Constants (directions from DriveMotorDirections, `frontLeft.reversed` and so on). */
 private val drivetrain = Function<HardwareMap, Drivetrain> { hw -> Mecanum(hw, Constants.mecanumConfig()) }
 
 /** Benadryl's Pinpoint with the saved offsets and directions (full bulk read: tuners read raw values). */
@@ -64,8 +64,10 @@ fun tests(): Procedure = Tests(drivetrain, localizer, algorithm)
  */
 @TeleOp(name = "Pedro Tuning (AutoTune)", group = "Pedro")
 class PedroTuningInfo : OpMode() {
+    private var loadError: String? = null
+
     override fun init() {
-        Tunables.load()
+        loadError = Tunables.load().error
     }
 
     override fun init_loop() = show()
@@ -73,6 +75,7 @@ class PedroTuningInfo : OpMode() {
     override fun loop() = show()
 
     private fun show() {
+        loadError?.let { telemetry.addLine("!! tuning.json: $it") }
         telemetry.addLine("Tune in a browser on the robot Wi-Fi: http://192.168.43.1:10158")
         telemetry.addLine("Order: 1. Mecanum, 2. Pinpoint, 3. Foresight, 4. Tests. Results save to tuning.json.")
         telemetry.addData("Foresight tuned", if (Constants.foresightTuned) "yes" else "NO: placeholders, autos capped at %.0f%% speed".format(Constants.untunedMaxPathSpeed * 100))

@@ -5,6 +5,7 @@ import com.qualcomm.robotcore.hardware.AnalogInput
 import com.qualcomm.robotcore.hardware.Servo
 import org.firstinspires.ftc.teamcode.core.Tunables
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.AutoTuneOpMode
+import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TunerKeys
 import org.firstinspires.ftc.teamcode.opmode.tune.common.ServoGang
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TurretPair
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TelemetryMenu
@@ -13,10 +14,13 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Measures how long a servo takes to travel between two positions, so commands can time out on
- * a measured number instead of a guess. Saves `<key>.travelSec` (worst case over every trial in
- * both directions) plus `<key>.travelSecAB` and `<key>.travelSecBA`. The key defaults to the
- * servo's config name.
+ * Measures how long a servo takes to travel between two positions, so code waits on a measured
+ * number instead of a guess. The worst case over every trial in both directions is saved for the
+ * picked target ([TunerKeys.TimingTarget]): `feeder.travelSec` (gate reports open/closed),
+ * `depollinator.travelSec` (SetArm finishes), or for the turret `turret.estimatedSpeedDegPerSec`
+ * = |B - A| in turret degrees over that time (the Turret's open-loop angle estimate). Set A and B
+ * to the mechanism's real positions (gate closed/open, arm stow/deploy). Per-direction times are
+ * shown only.
  *
  * - ANALOG mode (an Axon feedback wire on an analog port is picked): after each command, the time
  *   until the feedback voltage has moved and then held still within a small band for a dwell.
@@ -38,7 +42,7 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
     private inner class Settings {
         val servo = form.device("Servo", hardwareMap, Servo::class.java)
         val feedback = form.device("Analog feedback", hardwareMap, AnalogInput::class.java, optional = true)
-        val key = form.choice("Key prefix", KEY_OPTIONS)
+        val target = form.choice("Save for", TunerKeys.TimingTarget.entries.map { it.label })
         val positionA = form.number("Position A", 0.2, 0.01, 0.0, 1.0)
         val positionB = form.number("Position B", 0.8, 0.01, 0.0, 1.0)
         val trials = form.number("Trials per direction", 5.0, 1.0, 1.0, 20.0, "%.0f")
@@ -56,7 +60,7 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
     private lateinit var servo: Servo
     private lateinit var gang: ServoGang
     private var feedback: AnalogInput? = null
-    private lateinit var key: String
+    private lateinit var timingTarget: TunerKeys.TimingTarget
     private var phase = Phase.PARK
 
     private var volts = 0.0
@@ -72,7 +76,7 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
     private val target: Double get() = if (towardB) settings.positionB.value else settings.positionA.value
 
     override fun buildForm() {
-        Tunables.load() // paired defaults come from the Turret's saved mirror and trim
+        Tunables.load().error?.let { note = "tuning.json: $it" } // paired defaults: the Turret's saved mirror and trim
         settings = Settings()
     }
 
@@ -90,7 +94,7 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
         }
         gang.arm()
         feedback = settings.feedback.selected?.device
-        key = settings.key.selected.takeUnless { it == SERVO_NAME_OPTION } ?: named.name.substringBefore('/')
+        timingTarget = TunerKeys.TimingTarget.entries.first { it.label == settings.target.selected }
         return null
     }
 
@@ -176,9 +180,17 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
     private fun finishRun() {
         val worstAB = timesAB.max()
         val worstBA = timesBA.max()
-        results.put("$key.travelSecAB", worstAB)
-        results.put("$key.travelSecBA", worstBA)
-        results.put("$key.travelSec", max(worstAB, worstBA))
+        val worst = max(worstAB, worstBA)
+        results.measured("travel s A->B", worstAB)
+        results.measured("travel s B->A", worstBA)
+        when (timingTarget) {
+            TunerKeys.TimingTarget.TURRET -> {
+                val spanDeg = abs(settings.positionB.value - settings.positionA.value) * TurretConfig.ratio * TurretConfig.servoRangeDeg
+                results.measured("travel s", worst)
+                if (worst > 0.0) results.put(timingTarget.key, spanDeg / worst)
+            }
+            else -> results.put(timingTarget.key, worst)
+        }
         finish(if (manual) "Done (stopwatch: includes reaction time). Cross saves." else "Done. Cross saves.")
     }
 
@@ -192,9 +204,6 @@ class ServoTimingTune : AutoTuneOpMode("Servo Timing Tune") {
     }
 
     companion object {
-        const val SERVO_NAME_OPTION = "(servo name)"
-        val KEY_OPTIONS = listOf(SERVO_NAME_OPTION, "hood", "gate", "kicker", "claw", "wrist", "pusher")
-
         const val PARK_SEC = 1.5
         const val STILL_BAND_VOLTS = 0.02
         const val MIN_MOVE_VOLTS = 0.05

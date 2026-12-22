@@ -190,6 +190,19 @@ object TeleopFrame {
     private fun clampUnit(v: Double): Double = if (v.isFinite()) v.coerceIn(-1.0, 1.0) else 0.0
 }
 
+/**
+ * Robot-frame strafe correction for mecanum roller slip ([DriveConfig.strafeMultiplier]). A
+ * multiplier outside [MIN, MAX] or not finite counts as 1, so a bad tuning value cannot invert or
+ * kill strafing. The result is not clamped: the wheel mix normalizes all four powers together.
+ */
+object StrafeScale {
+    const val MIN = 0.5
+    const val MAX = 2.0
+
+    fun apply(strafe: Double, multiplier: Double): Double =
+        strafe * (if (multiplier.isFinite() && multiplier in MIN..MAX) multiplier else 1.0)
+}
+
 object MecanumMix {
     const val FL = 0
     const val BL = 1

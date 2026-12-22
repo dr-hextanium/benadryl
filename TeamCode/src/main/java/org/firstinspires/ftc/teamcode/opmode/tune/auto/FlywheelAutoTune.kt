@@ -4,6 +4,8 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp
 import com.qualcomm.robotcore.hardware.DcMotor.ZeroPowerBehavior
 import com.qualcomm.robotcore.hardware.DcMotorEx
 import org.firstinspires.ftc.teamcode.control.CurrentLimiter
+import org.firstinspires.ftc.teamcode.core.HardwareNames
+import org.firstinspires.ftc.teamcode.core.Tunables
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.AutoTuneOpMode
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.EncoderSource
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.Identification
@@ -16,6 +18,7 @@ import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TunerKeys
 import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.sweepLevels
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TelemetryMenu
 import org.firstinspires.ftc.teamcode.subsystem.FlywheelMath
+import org.firstinspires.ftc.teamcode.subsystem.ShooterConfig
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -32,9 +35,16 @@ import kotlin.math.min
  * 3. Optional CURRENT KNEE: spin-ups from rest under a real `CurrentLimiter` for a sweep of limits;
  *    the knee of (limit, time to 85% of max) is `shooter.spinUpCurrentLimitAmps`, floored above
  *    the running current so it can never starve the wheel at speed.
- * 4. Optional RECOVERY (shown, not saved): holds a target with the tuned FF+P law, cuts power and
- *    lets the wheel coast down by the simulated shot dip, then measures the dip and the time back
- *    into a 2% band.
+ * 4. Optional RECOVERY (shown, not saved: no code reads a recovery time): holds a target with the
+ *    tuned FF+P law, cuts power and lets the wheel coast down by the simulated shot dip, then
+ *    measures the dip and the time back into a 2% band.
+ *
+ * Directions: the Reverse toggles start from the Shooter's saved directions (A = shooterLeft,
+ * B = shooterRight preselected). With "Save directions" on, a completed run saves them as
+ * `shooter.leftReversed` / `shooter.rightReversed` for whichever picked motor is `shooterLeft` /
+ * `shooterRight` (by config name, not A/B order). Turn it on only after seeing the ball exit
+ * outward: a clean run proves only that +power reads +speed, since REVERSE flips the motor's
+ * encoder with it.
  *
  * Safety: hold-to-run, overspeed (rated motor free speed x margin, or the form value), filtered
  * overcurrent, wrong-direction and encoder-disagreement aborts, per-level timeouts.
@@ -47,8 +57,10 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
     private inner class Settings {
         val motorA = form.device("Motor A", hardwareMap, DcMotorEx::class.java)
         val motorB = form.device("Motor B", hardwareMap, DcMotorEx::class.java, optional = true)
-        val reverseA = form.toggle("Reverse A", false)
-        val reverseB = form.toggle("Reverse B", true)
+        // Defaults reproduce the Shooter's saved directions for A = shooterLeft, B = shooterRight.
+        val reverseA = form.toggle("Reverse A", ShooterConfig.leftReversed)
+        val reverseB = form.toggle("Reverse B", ShooterConfig.rightReversed)
+        val saveDirections = form.toggle("Save directions (ball exits outward)", false)
         val encoder = form.choice("Encoder", EncoderSource.labels)
         val sweepMin = form.number("Sweep min power", 0.25, 0.05, 0.05, 0.9)
         val sweepMax = form.number("Sweep max power", 1.0, 0.05, 0.1, 1.0)
@@ -116,7 +128,10 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
     private val dips = ArrayList<Double>()
 
     override fun buildForm() {
+        Tunables.load().error?.let { note = "tuning.json: $it" }
         settings = Settings()
+        settings.motorA.preselect(HardwareNames.Shooter.LEFT_MOTOR)
+        settings.motorB.preselect(HardwareNames.Shooter.RIGHT_MOTOR)
     }
 
     override fun configure(): String? {
@@ -253,6 +268,11 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
         results.put(TunerKeys.SHOOTER_KS, kS)
         results.put(TunerKeys.SHOOTER_KV, TunerKeys.perTpsToPerFlywheelRpm(kV))
         results.measured("max flywheel rpm", FlywheelMath.rpmFromTicksPerSec(maxSteadyTps))
+        val directions = directionResults(
+            listOf(settings.motorA.selected?.key to settings.reverseA.value, settings.motorB.selected?.key to settings.reverseB.value),
+            settings.saveDirections.value,
+        )
+        for ((key, reversed) in directions) results.put(key, reversed)
         if (tau > 0.0 && tauR2 >= MIN_TAU_R2 && kV > 0.0) {
             val kA = tau * kV
             results.put(TunerKeys.SHOOTER_KA, TunerKeys.perTpsToPerFlywheelRpm(kA))
@@ -395,6 +415,25 @@ class FlywheelAutoTune : AutoTuneOpMode("Flywheel Auto-Tune") {
     }
 
     companion object {
+        /**
+         * Direction keys to save from a completed run: only with [confirmed] (the operator saw the
+         * ball exit outward; a clean run only proves +power reads +speed, and REVERSE flips the
+         * encoder with the motor), and only for motors named shooterLeft / shooterRight.
+         */
+        fun directionResults(picks: List<Pair<String?, Boolean>>, confirmed: Boolean): Map<String, Boolean> {
+            if (!confirmed) return emptyMap()
+            val out = LinkedHashMap<String, Boolean>()
+            for ((name, reversed) in picks) {
+                val key = name?.let(::shooterReversedKey) ?: continue
+                out[key] = reversed
+            }
+            return out
+        }
+
+        /** The Shooter's direction key for a motor config name, or null if it is not a shooter motor. */
+        fun shooterReversedKey(motorName: String): String? =
+            TunerKeys.motorReversedKey(motorName)?.takeIf { it == TunerKeys.SHOOTER_LEFT_REVERSED || it == TunerKeys.SHOOTER_RIGHT_REVERSED }
+
         const val DEFAULT_RATED_TPS = 2800.0
         const val OVERSPEED_MARGIN = 1.15
         const val WRONG_WAY_TPS = 150.0

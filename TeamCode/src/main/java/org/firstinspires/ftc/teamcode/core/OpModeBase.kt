@@ -85,7 +85,7 @@ abstract class OpModeBase : OpMode() {
         tunablesReport = Tunables.load()
         onInit()
         Robot.reset()
-        tunablesReport?.error?.let { Robot.warn("tuning.json unreadable, defaults in use: $it") }
+        tunablesReport?.error?.let { Robot.warn("tuning.json: $it") }
         addWarnings()
         telemetry.update()
     }

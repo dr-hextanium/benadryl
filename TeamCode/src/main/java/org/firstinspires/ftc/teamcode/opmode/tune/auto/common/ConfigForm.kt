@@ -76,6 +76,9 @@ class ConfigForm {
 
         override fun adjust(direction: Int, coarse: Boolean) = selector.move(direction)
 
+        /** Pre-selects the device whose config key is [key], if there is one. */
+        fun preselect(key: String) = preselect(devices.indexOfFirst { it.key == key })
+
         /** Pre-selects the device at [index] in the sorted list, if it exists. */
         fun preselect(index: Int) {
             if (index in devices.indices) selector.move(index + (if (optional) 1 else 0) - selector.index)

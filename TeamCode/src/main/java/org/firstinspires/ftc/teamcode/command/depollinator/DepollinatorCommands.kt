@@ -4,7 +4,10 @@ import com.arcrobotics.ftclib.command.CommandBase
 import org.firstinspires.ftc.teamcode.subsystem.ArmPosition
 import org.firstinspires.ftc.teamcode.subsystem.Depollinator
 
-/** Command the arm to a named position. Instant: a servo position is held state, not a running actuator. */
+/**
+ * Command the arm to a named position and finish once it has [Depollinator.arrived] (slew done
+ * plus the tuned `depollinator.travelSec`). The position is held after the command ends.
+ */
 class SetArm(private val arm: Depollinator, private val position: ArmPosition) : CommandBase() {
     init {
         addRequirements(arm)
@@ -14,5 +17,5 @@ class SetArm(private val arm: Depollinator, private val position: ArmPosition) :
         arm.target = position
     }
 
-    override fun isFinished(): Boolean = true
+    override fun isFinished(): Boolean = arm.arrived
 }

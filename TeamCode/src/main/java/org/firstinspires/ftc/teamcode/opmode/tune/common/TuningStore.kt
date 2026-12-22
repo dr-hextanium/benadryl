@@ -10,8 +10,9 @@ import org.firstinspires.ftc.teamcode.core.Tunables
  * Rules (enforced by [Tunables]):
  * - Writes merge: keys not being written are kept exactly as they were.
  * - Writes are atomic: a temp file is written, then renamed over the real one.
- * - A file that exists but does not parse is never overwritten. The save fails and says why, so a
- *   teammate can fix or delete the file by hand instead of losing every tuned value.
+ * - A file that exists but does not parse never blocks a save: it is moved aside as
+ *   `tuning.corrupt-<timestamp>.json` and the `.bak` copy restored (or an empty file started). The
+ *   save that did so says it once in its message.
  */
 object TuningStore {
     const val PATH = Tunables.DEFAULT_PATH
@@ -33,7 +34,6 @@ object TuningStore {
     /** Merges [values] into the file. Each value must be a Double or a Boolean. */
     fun putAll(values: Map<String, Any>): SaveResult {
         val path = Tunables.file.path
-        if (Tunables.snapshot() == null) return SaveResult(false, "NOT SAVED: $path is corrupt, fix or delete it")
         for ((key, value) in values) {
             if (!Tunables.isValidKey(key)) return SaveResult(false, "NOT SAVED: bad key '$key' (want subsystem.name)")
             when (value) {
@@ -42,10 +42,12 @@ object TuningStore {
                 else -> return SaveResult(false, "NOT SAVED: $key must be a Double or Boolean")
             }
         }
-        return if (Tunables.save(values)) {
+        val result = if (Tunables.save(values)) {
             SaveResult(true, "saved ${values.keys.joinToString()}")
         } else {
             SaveResult(false, "NOT SAVED: could not write $path")
         }
+        val notice = Tunables.takeNotice() ?: return result
+        return SaveResult(result.ok, "$notice. ${result.message}")
     }
 }

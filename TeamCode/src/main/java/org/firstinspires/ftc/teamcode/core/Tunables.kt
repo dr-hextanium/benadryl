@@ -1,6 +1,9 @@
 package org.firstinspires.ftc.teamcode.core
 
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.reflect.KMutableProperty0
 
 /**
@@ -23,10 +26,11 @@ import kotlin.reflect.KMutableProperty0
  *   `opmode/tune` store. Unknown keys are kept, so values for code that is not loaded survive.
  * - Values load whenever they become available: [load] applies to every registered key, and a key
  *   registered after [load] gets its stored value at registration.
- * - Nothing here throws during init. A missing file means defaults; a corrupt file (including an
- *   empty or blank one) means an error in the [LoadReport] and the values from the `.bak` copy of
- *   the last good write, or defaults if there is none. [save] refuses to overwrite a file it
- *   cannot parse.
+ * - Nothing here throws during init. A missing file means defaults. A corrupt file (including an
+ *   empty or blank one) never blocks a save: the first [load] or save that finds it moves it aside
+ *   as `tuning.corrupt-<timestamp>.json` (kept for a human to inspect), restores the `.bak` copy of
+ *   the last good write if that parses, else starts empty. That happens once and is reported once:
+ *   in the [LoadReport] error, or by [takeNotice] for tuners that never call [load].
  * - Writes are read-modify-write through a temp file, fsync and a rename, so a power cut mid-write
  *   leaves the previous file intact. Every good write also refreshes the `.bak` copy.
  *
@@ -77,6 +81,7 @@ object Tunables {
     }
 
     private val entries = LinkedHashMap<String, Entry>()
+    private val everRegistered = LinkedHashSet<String>()
     private val stored = LinkedHashMap<String, Any>()
 
     fun register(key: String, property: KMutableProperty0<Double>) = put(key, Entry.OfDouble(property))
@@ -91,6 +96,7 @@ object Tunables {
     private fun put(key: String, entry: Entry) {
         requireKey(key)
         entries[key] = entry
+        everRegistered.add(key)
         stored[key]?.let { entry.apply(it) }
     }
 
@@ -103,18 +109,13 @@ object Tunables {
                 error = "${file.path}: missing, loaded backup ${backupFile.name}"
                 parse(backupFile)
             } else {
-                readFile()
+                readOrRecover()
             }
         } catch (e: Exception) {
-            val backup = try {
-                if (backupFile.exists()) parse(backupFile) else null
-            } catch (ignored: Exception) {
-                null
-            }
-            if (backup == null) return LoadReport(0, stored.size, emptyList(), "${file.path}: ${e.message}")
-            error = "${file.path}: ${e.message}; loaded backup ${backupFile.name}"
-            backup
+            // Missing file with a corrupt backup, or a corrupt file that could not be moved aside.
+            return LoadReport(0, stored.size, emptyList(), "${file.path}: ${e.message}")
         }
+        takeNotice()?.let { error = it }
         stored.clear()
         stored.putAll(parsed)
 
@@ -180,6 +181,13 @@ object Tunables {
         return write(values)
     }
 
+    /**
+     * The one-time report of a corrupt file that was moved aside (see the class rules), or null.
+     * Cleared by this call and by [load], which returns it as its error, so it is shown once.
+     */
+    @Synchronized
+    fun takeNotice(): String? = notice.also { notice = null }
+
     /** Value stored in the file for [key] as of the last [load] or [save], or null. */
     @Synchronized
     fun stored(key: String): Any? = stored[key]
@@ -187,6 +195,13 @@ object Tunables {
     /** Keys with a registered property. */
     @Synchronized
     fun registeredKeys(): Set<String> = LinkedHashSet(entries.keys)
+
+    /**
+     * Every key registered since the process started, kept through [clear]. For the key-catalog
+     * test: registrations come from object init blocks that run once per JVM.
+     */
+    @Synchronized
+    fun everRegisteredKeys(): Set<String> = LinkedHashSet(everRegistered)
 
     /**
      * Drop every registration and stored value. Tests only: registrations come from object init
@@ -207,12 +222,12 @@ object Tunables {
         return ok
     }
 
-    /** Merge [updates] into the file on disk and write it atomically. False on any I/O or parse error. */
+    /** Merge [updates] into the file on disk and write it atomically. False on any I/O error. */
     private fun write(updates: Map<String, Any>): Boolean {
         val merged = try {
-            readFile()
+            readOrRecover()
         } catch (e: Exception) {
-            return false // refuse to clobber a file we cannot parse
+            return false // a corrupt file that could not be moved aside is never overwritten
         }
         if (!file.exists()) {
             // Lost main file (cut between delete and rename): keep the backup's values.
@@ -232,6 +247,50 @@ object Tunables {
 
     /** Copy of the last good write, used by [load] when [file] is missing or corrupt. */
     private val backupFile: File get() = File(file.path + ".bak")
+
+    @Volatile
+    private var notice: String? = null
+
+    /**
+     * Parsed [file]; empty when it does not exist. A file that exists but does not parse is moved
+     * aside and replaced by the backup's values (or nothing), see the class rules. Throws only when
+     * the corrupt file cannot be moved, so it is never overwritten without a copy.
+     */
+    private fun readOrRecover(): LinkedHashMap<String, Any> {
+        val error = try {
+            return readFile()
+        } catch (e: Exception) {
+            e.message ?: e.toString()
+        }
+        val moved = quarantine() ?: throw IllegalStateException("corrupt ($error) and could not be moved aside")
+        val backup = try {
+            if (backupFile.exists()) parse(backupFile) else null
+        } catch (ignored: Exception) {
+            null
+        }
+        notice = if (backup != null && RobotFiles.writeAtomically(file, FlatJson.write(backup))) {
+            "${file.name} was corrupt ($error): moved to ${moved.name}, restored ${backupFile.name}"
+        } else {
+            "${file.name} was corrupt ($error): moved to ${moved.name}, starting empty"
+        }
+        return backup ?: LinkedHashMap()
+    }
+
+    /** Move the corrupt [file] to `<name>.corrupt-<timestamp>.json`. Null if it could not be moved. */
+    private fun quarantine(): File? {
+        val dir = file.absoluteFile.parentFile ?: return null
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.US).format(Date())
+        var dest = File(dir, "${file.nameWithoutExtension}.corrupt-$stamp.json")
+        var n = 1
+        while (dest.exists()) dest = File(dir, "${file.nameWithoutExtension}.corrupt-$stamp-${n++}.json")
+        return try {
+            if (file.renameTo(dest)) return dest
+            file.copyTo(dest)
+            if (file.delete()) dest else null
+        } catch (e: Exception) {
+            null
+        }
+    }
 
     /** Parsed [file]; empty when it does not exist. Throws when it exists but is blank or bad. */
     private fun readFile(): LinkedHashMap<String, Any> = if (file.exists()) parse(file) else LinkedHashMap()

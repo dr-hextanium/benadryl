@@ -75,8 +75,14 @@ object ShooterConfig {
 
     // Failsafe cutoffs (<= 0 disables each)
     @JvmField var overspeedRpm = 4400.0
-    @JvmField var overcurrentAmps = 0.0
-    @JvmField var overcurrentMs = 500.0
+    /**
+     * Per-motor current held above this for [overcurrentMs] cuts power (OVERCURRENT). On by default:
+     * a jammed wheel reads 0 rpm like a dead encoder and lands in open loop, where only this can
+     * stop it; a dead encoder at normal current stays DEGRADED and keeps shooting. Spin-up surges
+     * are shorter than [overcurrentMs].
+     */
+    @JvmField var overcurrentAmps = 7.0
+    @JvmField var overcurrentMs = 1000.0
     @JvmField var stallMinPower = 0.3
     @JvmField var stallRpm = 150.0
     @JvmField var stallMs = 1000.0

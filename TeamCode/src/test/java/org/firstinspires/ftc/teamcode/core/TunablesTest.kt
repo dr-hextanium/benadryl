@@ -91,27 +91,48 @@ class TunablesTest {
         assertEquals(28, Config.ticks)
     }
 
+    private fun quarantined(): List<File> =
+        file.parentFile!!.listFiles()!!.filter { it.name.startsWith("tuning.corrupt-") && it.name.endsWith(".json") }
+
     @Test
-    fun corruptFileReportsErrorKeepsDefaultsAndRefusesToSave() {
+    fun corruptFileWithoutBackupIsQuarantinedAndStartsEmpty() {
         file.parentFile!!.mkdirs()
         file.writeText("{ not json")
         registerAll()
         val report = Tunables.load()
         assertNotNull(report.error)
+        assertTrue(report.error!!.contains("starting empty"))
         assertEquals(0.5, Config.kV, 0.0)
-        assertFalse(Tunables.save("launcher.kV", 0.9))
-        assertEquals("{ not json", file.readText())
+        assertEquals(1, quarantined().size)
+        assertEquals("{ not json", quarantined().single().readText())
+        assertTrue("save is not blocked", Tunables.save("launcher.kV", 0.9))
+        assertEquals(0.9, Tunables.snapshot()!!["launcher.kV"])
     }
 
     @Test
-    fun blankFileIsCorruptAndNeverOverwritten() {
+    fun blankFileIsQuarantinedOnSaveAndWarnsOnce() {
         file.parentFile!!.mkdirs()
         file.writeText("  \n\t ")
         registerAll()
-        assertNotNull(Tunables.load().error)
         assertNull(Tunables.snapshot())
-        assertFalse(Tunables.save("launcher.kV", 0.9))
-        assertEquals("  \n\t ", file.readText())
+        assertTrue(Tunables.save("launcher.kV", 0.9))
+        assertEquals("  \n\t ", quarantined().single().readText())
+        val notice = Tunables.takeNotice()
+        assertNotNull(notice)
+        assertTrue(notice!!.contains(quarantined().single().name))
+        assertNull("warned once", Tunables.takeNotice())
+        assertNull(Tunables.load().error)
+        assertEquals(0.9, Config.kV, 0.0)
+    }
+
+    @Test
+    fun twoQuarantinesNeverCollide() {
+        file.parentFile!!.mkdirs()
+        file.writeText("bad1")
+        Tunables.load()
+        file.writeText("bad2")
+        Tunables.load()
+        assertEquals(setOf("bad1", "bad2"), quarantined().map { it.readText() }.toSet())
     }
 
     @Test
@@ -126,7 +147,7 @@ class TunablesTest {
     }
 
     @Test
-    fun corruptFileFallsBackToBackupOnLoad() {
+    fun corruptFileIsQuarantinedAndRestoredFromBackup() {
         registerAll()
         assertTrue(Tunables.save(mapOf("launcher.kV" to 0.75, "launcher.ticks" to 99)))
         file.writeText("")
@@ -134,12 +155,14 @@ class TunablesTest {
         Config.ticks = 28
         val report = Tunables.load()
         assertNotNull(report.error)
-        assertTrue(report.error!!.contains("backup"))
+        assertTrue(report.error!!.contains("restored"))
         assertEquals(0.75, Config.kV, 0.0)
         assertEquals(99, Config.ticks)
-        // Still refuses to overwrite the corrupt file.
-        assertFalse(Tunables.save("launcher.kV", 0.1))
-        assertEquals("", file.readText())
+        assertEquals("", quarantined().single().readText())
+        // The main file is restored from the backup, and saves work again.
+        assertEquals(0.75, Tunables.snapshot()!!["launcher.kV"])
+        assertTrue(Tunables.save("launcher.kV", 0.1))
+        assertEquals(99.0, Tunables.snapshot()!!["launcher.ticks"])
     }
 
     @Test

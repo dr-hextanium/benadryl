@@ -25,6 +25,11 @@ object DepollinatorConfig {
     @JvmField var rightTrim = 0.0
     /** Slew limit, position units per second. 0 = unlimited. */
     @JvmField var slewPerSec = 1.5
+    /**
+     * Seconds the servos need to physically reach the commanded position once the slew is done
+     * (Servo Timing Tune). [Depollinator.arrived] waits this long; [SetArm] finishes on it.
+     */
+    @JvmField var travelSec = 0.3
 
     init {
         Tunables.register("depollinator.stowPosition", ::stowPosition)
@@ -35,6 +40,7 @@ object DepollinatorConfig {
         Tunables.register("depollinator.mirrored", ::mirrored)
         Tunables.register("depollinator.rightTrim", ::rightTrim)
         Tunables.register("depollinator.slewPerSec", ::slewPerSec)
+        Tunables.register("depollinator.travelSec", ::travelSec)
     }
 }
 
@@ -66,6 +72,10 @@ class Depollinator(
     private var stick = 0.0
 
     var target: ArmPosition = ArmPosition.STOW
+        set(value) {
+            if (value != field) travel.restart() // not arrived until update() sees the move through
+            field = value
+        }
 
     override var disabled: Boolean = false
     override var forceManual: Boolean = false
@@ -73,6 +83,13 @@ class Depollinator(
     /** Commanded left-servo position this loop. */
     var position: Double = DepollinatorConfig.stowPosition
         private set
+
+    /**
+     * The arm has been at its goal for [DepollinatorConfig.travelSec] since the commanded position
+     * last changed. Also true when there is nothing to wait for (absent, disabled, manual).
+     */
+    val arrived: Boolean get() = travel.arrived
+    private val travel = TravelTracker()
 
     override val health: Health
         get() = when {
@@ -103,6 +120,7 @@ class Depollinator(
         position = clamp(DepollinatorConfig.stowPosition)
         manualGoal = position
         slew.reset(position)
+        travel.reset()
         left?.invalidate()
         right?.invalidate()
         pwmOn = true
@@ -114,7 +132,10 @@ class Depollinator(
         val now = clock.seconds()
         val dt = if (lastSec.isNaN()) 0.0 else (now - lastSec).coerceIn(0.0, 0.1)
         lastSec = now
-        if (!started || disabled) return
+        if (!started || disabled || health == Health.ABSENT) {
+            travel.reset()
+            return
+        }
 
         val goal = if (forceManual) {
             manualGoal = clamp(manualGoal + stick * MANUAL_RATE_PER_SEC * dt)
@@ -131,6 +152,7 @@ class Depollinator(
         }
         slew.rate = DepollinatorConfig.slewPerSec
         position = clamp(slew.step(goal, dt))
+        if (forceManual) travel.reset() else travel.update(now, position, goal, DepollinatorConfig.travelSec)
     }
 
     override fun write() {
@@ -154,7 +176,7 @@ class Depollinator(
     }
 
     override fun telemetry(telemetry: Telemetry) {
-        telemetry.addData("Depollinator", "%s %s pos %.3f", health, target, position)
+        telemetry.addData("Depollinator", "%s %s pos %.3f%s", health, target, position, if (arrived) "" else " MOVING")
     }
 
     private fun clamp(p: Double): Double {
@@ -165,5 +187,34 @@ class Depollinator(
 
     private companion object {
         const val MANUAL_RATE_PER_SEC = 0.5
+    }
+}
+
+/**
+ * Servo arrival without feedback: arrived once the commanded position has sat on its goal for
+ * the tuned travel time. [restart] on a new target; [reset] when there is nothing to wait for.
+ */
+class TravelTracker {
+    var arrived: Boolean = true
+        private set
+    private var lastPosition = Double.NaN
+    private var changedSec = Double.NaN
+
+    fun restart() {
+        arrived = false
+        changedSec = Double.NaN
+    }
+
+    fun reset() {
+        arrived = true
+        lastPosition = Double.NaN
+        changedSec = Double.NaN
+    }
+
+    fun update(nowSec: Double, position: Double, goal: Double, travelSec: Double): Boolean {
+        if (position != lastPosition || changedSec.isNaN()) changedSec = nowSec
+        lastPosition = position
+        arrived = kotlin.math.abs(position - goal) < 1e-6 && nowSec - changedSec >= travelSec
+        return arrived
     }
 }

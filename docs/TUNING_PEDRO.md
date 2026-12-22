@@ -2,7 +2,7 @@
 
 Tuning runs in a browser through AutoTune (`com.pedropathing:tuning:1.0.3`). Connect a laptop to the robot's Wi-Fi and open **http://192.168.43.1:10158**. The four procedures are listed there, numbered in the order to run them. Each one starts its own temporary "Pedro Tuning" OpMode, so leave the Driver Station alone while a procedure runs, apart from Stop. On the Driver Station, the **Pedro Tuning (AutoTune)** OpMode (group "Pedro") shows the URL and whether the Foresight values are tuned.
 
-Each procedure loads `tuning.json` when it starts. When it finishes, it saves its results to `tuning.json` and lists them under "tuning.json" on the results panel. Every OpMode loads that file at init. The panel also shows generated Java config code. You do not need to paste it, because `pedroPathing/Constants.kt` reads the saved keys (`pedro.*`, `fl.reversed` and so on).
+Each procedure loads `tuning.json` when it starts. When it finishes, it saves its results to `tuning.json` and lists them under "tuning.json" on the results panel. Every OpMode loads that file at init. The panel also shows generated Java config code. You do not need to paste it, because `pedroPathing/Constants.kt` reads the saved keys (`pedro.*`, `frontLeft.reversed` and so on; every tuner key is listed in `opmode/tune/auto/common/TunerKeys.kt`).
 
 Before you start:
 - Use a fresh battery. Foresight has no voltage compensation, so its values are only valid at the voltage you tuned at. Tune and play matches on charged batteries.
@@ -12,7 +12,7 @@ Before you start:
 
 Until step 3 has saved its results (`pedro.foresightTuned`), the Foresight numbers are another robot's. Every auto path is capped at half of top speed (`untunedMaxPathSpeed`). Do not run real autos before step 3.
 
-1. **Mecanum.** Each wheel spins in turn. Answer whether it spun forward or reversed. The answers are saved as `fl.reversed`, `fr.reversed`, `bl.reversed` and `br.reversed`. These are the same keys the Motor Direction Wizard writes, so DirectMecanum uses them too.
+1. **Mecanum.** Each wheel spins in turn. Answer whether it spun forward or reversed. The answers are saved as `frontLeft.reversed`, `frontRight.reversed`, `backLeft.reversed` and `backRight.reversed` (a motor picked under another name is not saved). These are the same keys the Motor Direction Wizard writes, so DirectMecanum and SafeLeavePark use them too.
 2. **Pinpoint.** Keep the name `pinpoint` and the pod type **SWING_ARM**.
    - Push the robot forward, then stop. Push it left, then stop. This finds the pod directions.
    - Offsets: AUTOMATIC spins the robot in place for 5 s, and MANUAL means you turn it 180 deg by hand.

@@ -7,6 +7,7 @@ import com.pedropathing.tuning.autotune.Procedure
 import com.pedropathing.tuning.autotune.TuningOpMode
 import com.qualcomm.robotcore.hardware.DcMotor
 import org.firstinspires.ftc.teamcode.core.HardwareNames
+import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TunerKeys
 
 internal enum class SpinDirection {
     @DisplayName("Forward") FORWARD,
@@ -17,9 +18,10 @@ internal enum class SpinDirection {
  * Kotlin port of Quickstart master (d06a187) procedures/MecanumTuner.java: spins each drive motor
  * and asks which way it turned.
  *
- * Changes: motor names default to [HardwareNames.Drive]; the answers are saved as the
- * MotorDirectionWizard keys (`fl.reversed` and so on), which Constants.mecanumConfig and
- * DirectMecanum read at the next init.
+ * Changes: motor names default to [HardwareNames.Drive]; the answers are saved under the
+ * catalog's direction keys ([TunerKeys.motorReversedKey], `frontLeft.reversed` and so on), which
+ * Constants.mecanumConfig and DirectMecanum read at the next init. A motor picked under another
+ * name has no key any code reads, so it is reported and not saved.
  */
 class MecanumTuner : Procedure("Mecanum Tuner", "A procedure to find the directions of mecanum wheels.") {
     override fun run() {
@@ -50,15 +52,16 @@ class MecanumTuner : Procedure("Mecanum Tuner", "A procedure to find the directi
         result("backLeftDirection", backLeftDirection)
         result("backRightDirection", backRightDirection)
 
-        val saved = TuningResults.save(
-            mapOf(
-                "${frontLeftName.get()}.reversed" to (frontLeftDirection == SpinDirection.REVERSE),
-                "${frontRightName.get()}.reversed" to (frontRightDirection == SpinDirection.REVERSE),
-                "${backLeftName.get()}.reversed" to (backLeftDirection == SpinDirection.REVERSE),
-                "${backRightName.get()}.reversed" to (backRightDirection == SpinDirection.REVERSE),
-            ),
+        val answers = listOf(
+            frontLeftName.get() to frontLeftDirection, frontRightName.get() to frontRightDirection,
+            backLeftName.get() to backLeftDirection, backRightName.get() to backRightDirection,
         )
-        result("tuning.json", TuningResults.status(saved))
+        val values = LinkedHashMap<String, Any>()
+        for ((name, direction) in answers) {
+            val key = TunerKeys.motorReversedKey(name)
+            if (key == null) result("not saved", "$name is not a drive motor name in HardwareNames") else values[key] = direction == SpinDirection.REVERSE
+        }
+        result("tuning.json", TuningResults.status(values.isNotEmpty() && TuningResults.save(values)))
 
         code(
             Language.JAVA,

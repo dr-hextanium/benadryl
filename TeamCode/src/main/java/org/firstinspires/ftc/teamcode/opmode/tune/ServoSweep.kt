@@ -36,7 +36,7 @@ class ServoSweep : OpMode() {
     private var lastWritten = Double.NaN
 
     override fun init() {
-        Tunables.load() // the turret pair starts from the saved mirror and trim
+        val loadError = Tunables.load().error // the turret pair starts from the saved mirror and trim
         servos = DevicePicker(hardwareMap, Servo::class.java)
         gang = ServoGang(servos.devices.map { it.device })
         gang.releaseAll()
@@ -44,7 +44,7 @@ class ServoSweep : OpMode() {
         applySelection()
         pad = PadEdges(gamepad1)
         menu = TelemetryMenu(telemetry, "Servo Sweep", CONTROLS)
-        menu.flash(if (servos.isEmpty) "No servos in the active config" else "Nothing moves until START")
+        menu.flash(loadError?.let { "tuning.json: $it" } ?: if (servos.isEmpty) "No servos in the active config" else "Nothing moves until START")
     }
 
     override fun init_loop() = update()

@@ -7,6 +7,7 @@ import com.qualcomm.robotcore.hardware.DcMotor.ZeroPowerBehavior
 import com.qualcomm.robotcore.hardware.DcMotorEx
 import com.qualcomm.robotcore.hardware.DcMotorSimple.Direction
 import com.qualcomm.robotcore.util.ElapsedTime
+import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TunerKeys
 import org.firstinspires.ftc.teamcode.opmode.tune.common.DevicePicker
 import org.firstinspires.ftc.teamcode.opmode.tune.common.PadEdges
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TelemetryMenu
@@ -15,8 +16,9 @@ import org.firstinspires.ftc.teamcode.opmode.tune.common.TuningStore
 /**
  * Walks through every motor: gives it a short positive-power pulse, then asks whether it turned
  * the way the mechanism should for positive power (drive wheel forward, intake in, launcher out).
- * Each answer is saved right away as `"<motor>.reversed"` (true or false), so quitting halfway
- * keeps what was answered.
+ * Each answer is saved right away under the motor's catalog key ([TunerKeys.motorReversedKey]:
+ * `frontLeft.reversed`, `intake.reversed`, `shooter.leftReversed`, ...), so quitting halfway keeps
+ * what was answered. A motor no code reads a direction for (the spare) is checked but not saved.
  */
 @TeleOp(name = "Motor Direction Wizard", group = "Tune")
 class MotorDirectionWizard : OpMode() {
@@ -97,10 +99,15 @@ class MotorDirectionWizard : OpMode() {
 
     private fun record(answer: Answer) {
         if (answer != Answer.SKIPPED) {
-            val key = "${motors.devices[index].key}.reversed"
-            val result = TuningStore.put(key, answer == Answer.FLIPPED)
-            menu.flash(result.message)
-            if (!result.ok) return
+            val named = motors.devices[index]
+            val key = TunerKeys.motorReversedKey(named.key)
+            if (key == null) {
+                menu.flash("${named.key}: no code reads its direction, not saved")
+            } else {
+                val result = TuningStore.put(key, answer == Answer.FLIPPED)
+                menu.flash(result.message)
+                if (!result.ok) return
+            }
         }
         answers[index] = answer
         moveTo(index + 1)

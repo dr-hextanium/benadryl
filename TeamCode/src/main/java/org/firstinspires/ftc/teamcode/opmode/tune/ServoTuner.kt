@@ -14,10 +14,16 @@ import org.firstinspires.ftc.teamcode.opmode.tune.common.ServoGang
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TelemetryMenu
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TuningStore
 import org.firstinspires.ftc.teamcode.opmode.tune.common.TurretPair
+import org.firstinspires.ftc.teamcode.subsystem.TurretConfig
+import org.firstinspires.ftc.teamcode.subsystem.TurretMapping
 import kotlin.math.abs
 
 /**
- * Finds servo positions by hand and saves them as `"<servo>.<slot>"` in the tuning file.
+ * Finds servo positions by hand and saves them under the keys the subsystems read
+ * ([TunerKeys.SERVO_SLOTS]): gate open/closed/min/max (`feeder.*`), left arm stow/deploy/mid/
+ * min/max (`depollinator.*`), left turret center (`turret.centerPosition`) and limits
+ * (`turret.softMinDeg`/`softMaxDeg`, converted to turret degrees through the Turret's mapping).
+ * Other servos (the right arm and right turret follow the left) can be moved but not saved.
  *
  * A servo is never commanded until the dpad first moves it after START, so selecting one does not
  * make it jump, and nothing moves in INIT. Every servo that is not selected is PWM-disabled, so a
@@ -25,8 +31,8 @@ import kotlin.math.abs
  * Captured MIN and MAX let the tuner flip between both ends to check travel before saving.
  *
  * Turret PAIR mode (touchpad, when both turret servos are configured) drives both together with
- * the Turret's mapping (mirror, then trim on the right servo). Cross in pair mode saves
- * `turret.mirrored` and `turret.rightTrim`.
+ * the Turret's mapping (mirror, then trim on the right servo). Its first slot, "mirror + trim",
+ * saves `turret.mirrored` and `turret.rightTrim`; the left turret slots follow.
  */
 @TeleOp(name = "Servo Tuner", group = "Tune")
 class ServoTuner : OpMode() {
@@ -45,14 +51,14 @@ class ServoTuner : OpMode() {
     private lateinit var menu: TelemetryMenu
     private val states = HashMap<Servo, ServoState>()
     private val stepSelector = MenuSelector(FINE_STEPS.size).apply { move(1) }
-    private val slotSelector = MenuSelector(SLOTS.size)
+    private var slotIndex = 0
     private var flipping = false
     private var forceWrite = false
     private var flipToMax = false
     private val flipTimer = ElapsedTime()
 
     override fun init() {
-        Tunables.load() // the turret pair starts from the saved mirror and trim
+        val loadError = Tunables.load().error // the turret pair starts from the saved mirror and trim
         servos = DevicePicker(hardwareMap, Servo::class.java)
         gang = ServoGang(servos.devices.map { it.device })
         gang.releaseAll()
@@ -61,7 +67,7 @@ class ServoTuner : OpMode() {
         pad = PadEdges(gamepad1)
         menu = TelemetryMenu(telemetry, "Servo Tuner", CONTROLS)
         for (named in servos.devices) states[named.device] = ServoState()
-        menu.flash(if (servos.isEmpty) "No servos in the active config" else "Nothing moves until START, then the dpad")
+        menu.flash(loadError?.let { "tuning.json: $it" } ?: if (servos.isEmpty) "No servos in the active config" else "Nothing moves until START, then the dpad")
     }
 
     override fun init_loop() = update()
@@ -95,7 +101,9 @@ class ServoTuner : OpMode() {
 
         if (pad.leftBumper.pressed) stepSelector.previous()
         if (pad.rightBumper.pressed) stepSelector.next()
-        if (pad.circle.pressed) slotSelector.next()
+        val slots = slotsFor(if (pairActive) p.left.key else selected.key, pairActive)
+        if (pad.circle.pressed) slotIndex++
+        val slot = if (slots.isEmpty()) null else slots[slotIndex % slots.size]
 
         val fine = FINE_STEPS[stepSelector.index]
         val nudge = when {
@@ -126,13 +134,12 @@ class ServoTuner : OpMode() {
         if (pad.share.pressed) toggleRange(pwm)
 
         if (pad.cross.pressed) {
-            if (pairActive) {
-                menu.flash(
+            when {
+                slot == null -> menu.flash("No code reads ${selected.key} positions: nothing to save")
+                slot === PAIR_SLOT && p != null -> menu.flash(
                     TuningStore.putAll(mapOf(TunerKeys.TURRET_MIRRORED to p.mirrored, TunerKeys.TURRET_RIGHT_TRIM to p.trim)).message,
                 )
-            } else {
-                val key = "${selected.key}.${SLOTS[slotSelector.index]}"
-                menu.flash(TuningStore.put(key, state.target).message)
+                else -> menu.flash(TuningStore.put(slot.key, slotValue(slot, state.target)).message)
             }
         }
 
@@ -151,12 +158,30 @@ class ServoTuner : OpMode() {
             value("Target", "%.3f".format(state.target))
             value("Commanded", state.commanded?.let { "%.3f".format(it) } ?: "not yet (press dpad)")
             value("Fine / coarse step", "%.3f / %.3f".format(fine, fine * COARSE_FACTOR))
-            value("Save slot", if (pairActive) "turret.mirrored + turret.rightTrim" else SLOTS[slotSelector.index])
+            value("Save slot (circle)", slot?.let { "${it.label} -> ${it.key}" } ?: "none: no code reads this servo")
+            if (slot != null && slot.key in TunerKeys.TURRET_DEGREE_KEYS) {
+                value("As turret deg", "%.1f".format(slotValue(slot, state.target)))
+            }
             value("MIN / MAX", "${state.min?.let { "%.3f".format(it) } ?: "-"} / ${state.max?.let { "%.3f".format(it) } ?: "-"}")
             value("Flip MIN<->MAX", if (flipping) "ON" else "off")
             value("PWM", pwmLabel(pwm))
             if (pwm != null && isExtended(pwm)) line("WARNING: extended range, saved values assume 500-2500 us")
         }
+    }
+
+    /** Save slots for the servo with config name [servoKey]; pair mode adds the mirror and trim. */
+    private fun slotsFor(servoKey: String, pairActive: Boolean): List<TunerKeys.ServoSlot> {
+        val own = TunerKeys.SERVO_SLOTS[servoKey].orEmpty()
+        return if (pairActive) listOf(PAIR_SLOT) + own else own
+    }
+
+    /** The value saved for [slot]: the position, or for turret limits the turret angle it maps to. */
+    private fun slotValue(slot: TunerKeys.ServoSlot, position: Double): Double {
+        if (slot.key !in TunerKeys.TURRET_DEGREE_KEYS) return position
+        val mapping = TurretMapping(
+            TurretConfig.ratio, TurretConfig.servoRangeDeg, TurretConfig.centerPosition, TurretConfig.inverted,
+        )
+        return mapping.turretDegFor(position)
     }
 
     /** Puts every servo back on the default range, then releases all (PWM off) so nothing fights. */
@@ -260,7 +285,7 @@ class ServoTuner : OpMode() {
         private const val FLIP_SECONDS = 1.0
         private const val WRITE_EPSILON = 1e-4
         private val FINE_STEPS = doubleArrayOf(0.001, 0.005, 0.01, 0.02)
-        private val SLOTS = listOf("open", "closed", "min", "max", "mid", "home")
+        private val PAIR_SLOT = TunerKeys.ServoSlot("mirror + trim", "${TunerKeys.TURRET_MIRRORED} + ${TunerKeys.TURRET_RIGHT_TRIM}")
         private val EXTENDED_RANGE = PwmControl.PwmRange(500.0, 2500.0)
         private const val EXTENDED_THRESHOLD_US = 550.0
 
@@ -273,7 +298,7 @@ class ServoTuner : OpMode() {
             "L stick press: flip MIN<->MAX on/off",
             "options: release (PWM off)   share: PWM 600-2400 / 500-2500",
             "touchpad: turret PAIR mode (both together)",
-            "pair: R stick press mirror, LT/RT trim, cross saves mirror + trim",
+            "pair: R stick press mirror, LT/RT trim, slot \"mirror + trim\" saves both",
         )
     }
 }

@@ -20,8 +20,8 @@ object FeederConfig {
     /** Soft limits: every command is clamped inside these. */
     @JvmField var minPosition = 0.05
     @JvmField var maxPosition = 0.95
-    /** Time for a full closed-to-open swing; the gate is reported open/closed after this. */
-    @JvmField var travelMs = 150.0
+    /** Seconds for a closed-to-open swing (Servo Timing Tune); the gate reports open/closed after this. */
+    @JvmField var travelSec = 0.15
     /** Servo slew limit, position units per second. 0 = unlimited. */
     @JvmField var slewPerSec = 0.0
 
@@ -30,7 +30,7 @@ object FeederConfig {
         Tunables.register("feeder.openPosition", ::openPosition)
         Tunables.register("feeder.minPosition", ::minPosition)
         Tunables.register("feeder.maxPosition", ::maxPosition)
-        Tunables.register("feeder.travelMs", ::travelMs)
+        Tunables.register("feeder.travelSec", ::travelSec)
         Tunables.register("feeder.slewPerSec", ::slewPerSec)
     }
 }
@@ -135,7 +135,7 @@ class Feeder(
         slew.rate = FeederConfig.slewPerSec
         position = clamp(slew.step(goal, dt))
 
-        val settled = abs(position - goal) < 1e-6 && now - targetChangedSec >= FeederConfig.travelMs / 1000.0
+        val settled = abs(position - goal) < 1e-6 && now - targetChangedSec >= FeederConfig.travelSec
         isOpen = commandedOpen && settled
         isClosed = !commandedOpen && settled
     }

@@ -5,7 +5,7 @@ import com.bylazar.configurables.annotations.Configurable
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode
 import com.qualcomm.robotcore.hardware.DcMotorEx
-import com.qualcomm.robotcore.hardware.DcMotorSimple
+import org.firstinspires.ftc.teamcode.pedroPathing.Constants
 import com.qualcomm.robotcore.util.ElapsedTime
 import org.firstinspires.ftc.teamcode.auto.AutoPaths
 import org.firstinspires.ftc.teamcode.auto.AutoPlanner
@@ -58,7 +58,7 @@ object SafeAutoConfig {
 class SafeLeavePark : LinearOpMode() {
     override fun runOpMode() {
         Robot.init(hardwareMap)
-        Tunables.load()
+        Tunables.load().error?.let { Robot.warn("tuning.json: $it") }
         AutoPaths.hashCode() // register tunables
         AutoTiming.hashCode()
         SafeAutoConfig.hashCode()
@@ -172,15 +172,12 @@ class SafeLeavePark : LinearOpMode() {
     /** Last resort: all four wheels forward, then stop. Motor directions as in pedroPathing/Constants. */
     private fun openLoopLeave() {
         val names = listOf(
-            HardwareNames.Drive.FRONT_LEFT to true,
-            HardwareNames.Drive.BACK_LEFT to true,
-            HardwareNames.Drive.FRONT_RIGHT to false,
-            HardwareNames.Drive.BACK_RIGHT to false,
+            HardwareNames.Drive.FRONT_LEFT, HardwareNames.Drive.BACK_LEFT,
+            HardwareNames.Drive.FRONT_RIGHT, HardwareNames.Drive.BACK_RIGHT,
         )
-        val motors = names.mapNotNull { (name, leftSide) ->
+        val motors = names.mapNotNull { name ->
             Devices.optional(hardwareMap, DcMotorEx::class.java, name)?.also { m ->
-                val reversed = Tunables.stored("$name.reversed") as? Boolean ?: leftSide
-                m.direction = if (reversed) DcMotorSimple.Direction.REVERSE else DcMotorSimple.Direction.FORWARD
+                m.direction = Constants.driveMotorDirection(name)
             }
         }
         if (motors.size < 4) {

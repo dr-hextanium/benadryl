@@ -24,6 +24,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sqrt
+import org.firstinspires.ftc.teamcode.opmode.tune.auto.common.TunerKeys
 
 internal enum class PodType { SWING_ARM, FOUR_BAR, CUSTOM }
 
@@ -95,13 +96,13 @@ class PinpointTuner() : Procedure("Pinpoint Tuner", "A procedure for tuning the 
         result("yPodOffset", offsets[1])
 
         val values = linkedMapOf<String, Any>(
-            "pedro.forwardEncoderReversed" to forwardPodReversed,
-            "pedro.strafeEncoderReversed" to strafePodReversed,
-            "pedro.forwardPodY" to offsets[0],
-            "pedro.strafePodX" to offsets[1],
+            TunerKeys.PEDRO_FORWARD_ENCODER_REVERSED to forwardPodReversed,
+            TunerKeys.PEDRO_STRAFE_ENCODER_REVERSED to strafePodReversed,
+            TunerKeys.PEDRO_FORWARD_POD_Y to offsets[0],
+            TunerKeys.PEDRO_STRAFE_POD_X to offsets[1],
         )
         // Constants takes ticks per mm; the procedure measures ticks per inch.
-        if (customPodScalar.isPresent) values["pedro.customEncoderResolutionTicksPerMm"] = customPodScalar.asDouble / 25.4
+        if (customPodScalar.isPresent) values[TunerKeys.PEDRO_CUSTOM_ENCODER_RESOLUTION_TICKS_PER_MM] = customPodScalar.asDouble / 25.4
         result("tuning.json", TuningResults.status(TuningResults.save(values)))
         if (podType.get() == PodType.FOUR_BAR) {
             result("WARNING", "Constants.kt is set up for swingarm pods; change podType there for 4-bar pods.")
