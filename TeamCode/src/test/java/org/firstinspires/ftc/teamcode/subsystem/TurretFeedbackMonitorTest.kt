@@ -32,6 +32,13 @@ class TurretFeedbackMonitorTest {
         }
     }
 
+    /** Agreement at center, then off center: the reading tracks. */
+    private fun track() {
+        run(0.6, 0.0, 0.0)
+        run(0.6, 40.0, 40.0)
+        assertTrue(m.tracked)
+    }
+
     @Test fun measuredAngleRoundTripsAcrossFullTravel() {
         for (deg in doubleArrayOf(-200.0, -120.0, 0.0, 45.0, 199.0)) {
             val v = TurretFeedbackMonitor.expectedVolts(deg, zero, ratio, false, false, 3.3)
@@ -46,10 +53,59 @@ class TurretFeedbackMonitorTest {
     }
 
     @Test fun healthySensorStaysTrustedAndTracks() {
+        run(1.0, 0.0, 0.0)
+        assertFalse("one agreeing angle is not tracking yet", m.tracked)
         run(1.0, 30.0, 30.0)
         assertFalse(m.rejected)
         assertTrue(m.tracked)
         assertFalse(m.jammed)
+    }
+
+    @Test fun mirroredReadingAgreesAtCenterButIsImplausibleOffCenter() {
+        // analogInverted wrong (or the wire on the mirrored servo): reading = mirror of the turret.
+        fun mirrored(deg: Double) = TurretFeedbackMonitor.expectedVolts(deg, zero, ratio, false, true, 3.3)
+        run(1.0, 0.0, 0.0, v = { mirrored(0.0) })
+        assertFalse(m.rejected)
+        assertFalse(m.tracked)
+        run(1.5, 40.0, 40.0, v = { mirrored(40.0) })
+        assertEquals(TurretFeedbackFault.IMPLAUSIBLE, m.fault)
+        assertEquals(TurretFeedbackHint.MISMATCH, m.hint)
+        assertFalse(m.jammed)
+        assertTrue(
+            TurretFeedbackMonitor.looksMirrored(mirrored(40.0) / 3.3 * 360.0, zero, ratio, false, 40.0, 5.0),
+        )
+        assertFalse(
+            TurretFeedbackMonitor.looksMirrored(volts(40.0) / 3.3 * 360.0, zero, ratio, false, 40.0, 5.0),
+        )
+    }
+
+    @Test fun movingCommandIsNeverJudgedButJudgingResumesWhenItStops() {
+        track()
+        // AIM while the robot turns: the command keeps moving, the servo lags it by 15 deg.
+        var cmd = 40.0
+        val start = t
+        val end = t + 3.0
+        while (t < end - 1e-9) {
+            t += 0.02
+            cmd -= 1.8 // 90 deg/s
+            val reading = volts(cmd + 15.0)
+            val expected = TurretFeedbackMonitor.expectedVolts(cmd, zero, ratio, false, false, 3.3)
+            m.update(t, reading, expected, measured(reading, cmd), cmd, cmd)
+            assertFalse(m.jammed)
+            if (t > start + 0.05) assertFalse(m.settled)
+        }
+        assertFalse(m.rejected)
+        // Rotation stopped; the turret is blocked 20 deg short: still a jam.
+        run(0.8, cmd, cmd + 20.0)
+        assertTrue(m.jammed)
+    }
+
+    @Test fun commandMustBeStationaryForTheSettleTimeBeforeJudging() {
+        track()
+        run(m.params.settleMs / 1000.0 - 0.04, 90.0, 60.0)
+        assertFalse(m.settled)
+        run(0.1, 90.0, 60.0)
+        assertTrue(m.settled)
     }
 
     @Test fun noDeviceRejects() {
@@ -109,15 +165,14 @@ class TurretFeedbackMonitorTest {
     }
 
     @Test fun blockedAfterTrackingIsAJamThatHoldsThenRetries() {
-        run(0.5, 0.0, 0.0)
-        assertTrue(m.tracked)
-        run(0.4, 60.0, 30.0)
+        track()
+        run(0.8, 60.0, 30.0)
         assertTrue(m.jammed)
         assertFalse(m.rejected)
         // While jammed the Turret holds the measured angle; the jam clears after the hold.
         run(1.0, 30.0, 30.0)
         assertFalse(m.jammed)
-        run(0.4, 60.0, 30.0)
+        run(0.8, 60.0, 30.0)
         assertTrue(m.jammed)
     }
 
@@ -128,11 +183,11 @@ class TurretFeedbackMonitorTest {
     }
 
     @Test fun steadyOffsetAfterTrackingFallsBackInsteadOfBlockingForever() {
-        run(0.5, 0.0, 0.0)
-        assertTrue(m.tracked)
+        track()
         // From here the reading sits 6 deg short of every command (offset just past tolerance).
         run(6.0, 6.0, 0.0)
         assertEquals(TurretFeedbackFault.IMPLAUSIBLE, m.fault)
+        assertEquals(TurretFeedbackHint.REPEATED_JAMS, m.hint)
         assertFalse(m.jammed)
     }
 
@@ -148,7 +203,7 @@ class TurretFeedbackMonitorTest {
     }
 
     @Test fun blockedTurretWithNoiseFreeReadingIsAJamNotFrozen() {
-        run(0.5, 0.0, 0.0)
+        track()
         val stuck = TurretFeedbackMonitor.expectedVolts(0.0, zero, ratio, false, false, 3.3)
         var cmd = 0.0
         var est = 0.0
@@ -166,7 +221,7 @@ class TurretFeedbackMonitorTest {
     }
 
     @Test fun repeatedRealJamsEndInFallback() {
-        run(0.5, 0.0, 0.0)
+        track()
         run(5.0, 60.0, 30.0)
         assertEquals(TurretFeedbackFault.IMPLAUSIBLE, m.fault)
         assertEquals(3, m.jamCount)

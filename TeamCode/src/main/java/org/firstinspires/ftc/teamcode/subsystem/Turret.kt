@@ -49,6 +49,14 @@ object TurretConfig {
     @JvmField var slewDegPerSec = 360.0
     /** Modeled turret speed for the open-loop position estimate. */
     @JvmField var estimatedSpeedDegPerSec = 400.0
+    /** Modeled servo lag (first-order time constant) for the open-loop estimate, ms. */
+    @JvmField var estimatedLagMs = 80.0
+    /**
+     * Arrival (and with it tracking, jams and implausible readings) is judged only after the
+     * command stayed within [toleranceDeg] of one angle this long, ms. A swing, or AIM while the
+     * robot turns, is never judged: a servo lagging its command is not a jam.
+     */
+    @JvmField var settleMs = 300.0
     @JvmField var toleranceDeg = 2.0
     /** AIM target older than this falls back to FIXED. */
     @JvmField var aimStaleMs = 250.0
@@ -75,6 +83,12 @@ object TurretConfig {
     @JvmField var analogFrozenEpsV = 0.002
     /** Settled but the reading never agreed with the command for this long: implausible, use open loop. */
     @JvmField var analogMismatchMs = 500.0
+    /**
+     * The reading counts as tracking only after agreeing with settled commands this far apart
+     * (turret degrees). A wrong analogInverted or a feedback wire on the mirrored servo agrees at
+     * one angle only (usually center), and is caught as IMPLAUSIBLE off it.
+     */
+    @JvmField var analogTrackMinDeg = 30.0
     /** Settled, reading tracked before, now beyond [analogToleranceDeg] for this long: jammed. */
     @JvmField var jamMs = 300.0
     /** On a jam, hold the measured angle (stop pushing) this long, then retry. */
@@ -96,6 +110,8 @@ object TurretConfig {
         Tunables.register("turret.manualRateDegPerSec", ::manualRateDegPerSec)
         Tunables.register("turret.slewDegPerSec", ::slewDegPerSec)
         Tunables.register("turret.estimatedSpeedDegPerSec", ::estimatedSpeedDegPerSec)
+        Tunables.register("turret.estimatedLagMs", ::estimatedLagMs)
+        Tunables.register("turret.settleMs", ::settleMs)
         Tunables.register("turret.toleranceDeg", ::toleranceDeg)
         Tunables.register("turret.aimStaleMs", ::aimStaleMs)
         Tunables.register("turret.analogEnabled", ::analogEnabled)
@@ -109,6 +125,7 @@ object TurretConfig {
         Tunables.register("turret.analogFrozenMoveDeg", ::analogFrozenMoveDeg)
         Tunables.register("turret.analogFrozenEpsV", ::analogFrozenEpsV)
         Tunables.register("turret.analogMismatchMs", ::analogMismatchMs)
+        Tunables.register("turret.analogTrackMinDeg", ::analogTrackMinDeg)
         Tunables.register("turret.jamMs", ::jamMs)
         Tunables.register("turret.jamHoldMs", ::jamHoldMs)
         Tunables.register("turret.maxJams", ::maxJams)
@@ -147,6 +164,8 @@ fun TurretConfig.feedbackParams(into: TurretFeedbackMonitor.Params) {
     into.frozenMs = analogFrozenMs
     into.mismatchMs = analogMismatchMs
     into.settledToleranceDeg = toleranceDeg
+    into.settleMs = settleMs
+    into.trackMinDeg = analogTrackMinDeg
     into.toleranceDeg = analogToleranceDeg
     into.jamMs = jamMs
     into.jamHoldMs = jamHoldMs
@@ -173,6 +192,8 @@ fun TurretConfig.feedbackParams(into: TurretFeedbackMonitor.Params) {
  * signals TURRET_JAM, blocks [atTarget], and retries after [TurretConfig.jamHoldMs]; after
  * [TurretConfig.maxJams] in a row the feedback is rejected and the turret runs open loop.
  * [disabled]: PWM off (limp). No motion before [start] (also covers auto INIT, LESSONS 22).
+ * The servos are limp in INIT, so the turret may sit anywhere at START: the first valid analog
+ * reading after [start] seeds the command and the estimate, and the command slews from there.
  */
 class Turret(
     hardwareMap: HardwareMap,
@@ -191,6 +212,7 @@ class Turret(
 
     val mapping = TurretMapping()
     private val slew = SlewLimiter()
+    private val estimator = TurretEstimator()
     private val fallbackSignal = FallbackSignal()
     private val feedbackFallbackSignal = FallbackSignal()
     private val jamSignal = FaultSignal { Feedback.signal(FeedbackEvent.TURRET_JAM) }
@@ -205,6 +227,7 @@ class Turret(
     override var forceManual: Boolean = false
 
     private var started = false
+    private var seedPending = false
     private var pwmOn = true
     private var lastSec = Double.NaN
 
@@ -226,9 +249,8 @@ class Turret(
     var commandDeg: Double = 0.0
         private set
 
-    /** Open-loop estimate of where the turret actually is. */
-    var estimatedDeg: Double = 0.0
-        private set
+    /** Open-loop estimate of where the turret actually is (lag-modeled, [TurretEstimator]). */
+    val estimatedDeg: Double get() = estimator.estimateDeg
 
     /** Analog-measured angle, NaN without healthy feedback. */
     var measuredDeg: Double = Double.NaN
@@ -287,6 +309,7 @@ class Turret(
 
     override fun start() {
         started = true
+        seedPending = true
     }
 
     override fun reset() {
@@ -294,6 +317,7 @@ class Turret(
         requestedMode = TurretMode.FIXED
         mode = TurretMode.FIXED
         started = false
+        seedPending = false
         lastSec = Double.NaN
         aimValid = false
         aimSetSec = Double.NEGATIVE_INFINITY
@@ -302,7 +326,7 @@ class Turret(
         manualDeg = center
         goalDeg = center
         commandDeg = center
-        estimatedDeg = center
+        estimator.reset(center)
         measuredDeg = Double.NaN
         volts = Double.NaN
         feedback.reset()
@@ -371,16 +395,27 @@ class Turret(
             return
         }
 
+        if (seedPending) {
+            if (encoder == null || feedbackRejected) {
+                seedPending = false
+            } else if (measuredDeg.isFinite()) {
+                // Limp in INIT: start from where the turret actually is, not from the assumed center.
+                seedPending = false
+                commandDeg = mapping.clamp(measuredDeg)
+                slew.reset(commandDeg)
+                estimator.reset(commandDeg)
+            }
+        }
+
         if (feedback.jammed && measuredDeg.isFinite()) {
             // Stop pushing into whatever blocks the turret: hold where it actually is.
             commandDeg = mapping.clamp(measuredDeg)
             slew.reset(commandDeg)
-            estimatedDeg = commandDeg
+            estimator.reset(commandDeg)
         } else {
             slew.rate = TurretConfig.slewDegPerSec
             commandDeg = mapping.clamp(slew.step(goalDeg, dt))
-            val maxStep = TurretConfig.estimatedSpeedDegPerSec * dt
-            estimatedDeg += (commandDeg - estimatedDeg).coerceIn(-maxStep, maxStep)
+            estimator.step(commandDeg, dt, TurretConfig.estimatedSpeedDegPerSec, TurretConfig.estimatedLagMs)
         }
         position = mapping.positionFor(commandDeg).coerceIn(0.0, 1.0)
 
@@ -414,6 +449,7 @@ class Turret(
             health, mode, requestedMode, goalDeg, commandDeg, estimatedDeg, measuredDeg,
             feedback.fault, if (feedback.jammed) " JAM" else "",
         )
+        if (feedback.hint != TurretFeedbackHint.NONE) telemetry.addData("Turret feedback", feedback.hint.message)
     }
 
     private fun checkFeedback(now: Double) {
@@ -425,8 +461,17 @@ class Turret(
         )
         feedback.update(now, volts, expected, measuredDeg, commandDeg, estimatedDeg)
         if (feedbackRejected) {
+            if (feedback.fault == TurretFeedbackFault.IMPLAUSIBLE && feedback.hint == TurretFeedbackHint.MISMATCH &&
+                TurretFeedbackMonitor.looksMirrored(
+                    encoder.angleDeg, TurretConfig.analogZeroServoDeg, TurretConfig.ratio, TurretConfig.inverted,
+                    commandDeg, TurretConfig.analogToleranceDeg,
+                )
+            ) {
+                feedback.hint = TurretFeedbackHint.MIRRORED
+            }
             measuredDeg = Double.NaN
-            Robot.warn("turret feedback ${feedback.fault}: open loop")
+            val why = if (feedback.hint != TurretFeedbackHint.NONE) ": ${feedback.hint.message}" else ""
+            Robot.warn("turret feedback ${feedback.fault}$why; open loop")
         }
     }
 

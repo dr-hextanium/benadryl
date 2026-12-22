@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.subsystem
 
 import kotlin.math.abs
+import kotlin.math.exp
 
 /**
  * Turret angle to servo position mapping, and the soft limits.
@@ -130,6 +131,46 @@ enum class TurretMode { AIM, FIXED, MANUAL }
 /** Why the turret stopped trusting its analog feedback. [NONE] = trusted. */
 enum class TurretFeedbackFault { NONE, NO_DEVICE, NOT_FINITE, STUCK_AT_RAIL, FROZEN, IMPLAUSIBLE }
 
+/** Likely cause of an IMPLAUSIBLE verdict, for the driver station. Constant strings, no allocation. */
+enum class TurretFeedbackHint(val message: String) {
+    NONE(""),
+    /** The reading is the mirror image of the command: wrong inversion or the mirrored servo's wire. */
+    MIRRORED("reading is mirrored: flip turret.analogInverted, or the feedback wire is on the other (mirrored) servo"),
+    /** Never agreed with a settled command, not mirrored. */
+    MISMATCH("reading never matched the command: check turret.analogZeroServoDeg (Encoder Zeroer), turret.ratio and the feedback wire"),
+    /** Tracked, then stayed short after every jam retry. */
+    REPEATED_JAMS("reading stayed off the command after every jam retry: obstruction or zero drift (turret.analogZeroServoDeg)"),
+}
+
+/**
+ * Open-loop model of where the turret physically is: the servos follow the command with a
+ * first-order lag ([lagMs]) and at most [maxSpeedDegPerSec]. Pure and allocation-free.
+ */
+class TurretEstimator {
+    var estimateDeg: Double = 0.0
+        private set
+
+    fun reset(deg: Double) {
+        estimateDeg = deg
+    }
+
+    fun step(commandDeg: Double, dtSec: Double, maxSpeedDegPerSec: Double, lagMs: Double) {
+        if (!commandDeg.isFinite() || !(dtSec > 0.0)) return
+        if (!estimateDeg.isFinite()) {
+            estimateDeg = commandDeg
+            return
+        }
+        val error = commandDeg - estimateDeg
+        val lagSec = lagMs / 1000.0
+        var move = if (lagSec > 0.0) error * (1.0 - exp(-dtSec / lagSec)) else error
+        if (maxSpeedDegPerSec > 0.0) {
+            val maxStep = maxSpeedDegPerSec * dtSec
+            move = move.coerceIn(-maxStep, maxStep)
+        }
+        estimateDeg += move
+    }
+}
+
 /**
  * Health of the Axon analog feedback, and turret jam detection from it. Pure and allocation-free.
  *
@@ -143,12 +184,22 @@ enum class TurretFeedbackFault { NONE, NO_DEVICE, NOT_FINITE, STUCK_AT_RAIL, FRO
  *   reading near a servo end legitimately sits close to a rail).
  * - [TurretFeedbackFault.FROZEN] (only before the reading has ever tracked): the command moved
  *   more than [Params.frozenMoveDeg] while the voltage stayed within [Params.frozenEpsV].
- * - [TurretFeedbackFault.IMPLAUSIBLE]: the open-loop estimate says the turret arrived, but the
- *   reading has never agreed with the command within [Params.toleranceDeg] (wrong zero, wrong
- *   wire, wrong scale); or it tracked once but then [Params.maxJams] jams in a row never got back
- *   within tolerance (a steady offset, not a real obstruction). Better to feed open loop than to
- *   block shooting forever: [Params.toleranceDeg] is also the Turret's aim-ready tolerance, so no
- *   offset can leave the turret never ready and never rejected.
+ * - [TurretFeedbackFault.IMPLAUSIBLE]: the turret is settled, but the reading has never agreed
+ *   with the command within [Params.toleranceDeg] (wrong zero, wrong wire, wrong scale, wrong
+ *   inversion); or it tracked once but then [Params.maxJams] jams in a row never got back within
+ *   tolerance (a steady offset, not a real obstruction). Better to feed open loop than to block
+ *   shooting forever: [Params.toleranceDeg] is also the Turret's aim-ready tolerance, so no
+ *   offset can leave the turret never ready and never rejected. [hint] names the likely cause.
+ *
+ * Settled: the command stayed within [Params.settledToleranceDeg] of one angle for
+ * [Params.settleMs] AND the open-loop (lag-modeled) estimate is within that tolerance of it. A
+ * moving command (a swing, or AIM while the robot turns) is never judged, so a servo that lags
+ * the command is not a jam.
+ *
+ * Tracked: the reading agreed with settled commands at least [Params.trackMinDeg] apart. One
+ * agreement is not enough: with the wrong analog inversion (or the feedback wire on the mirrored
+ * servo) the reading is the command's mirror image and agrees at exactly one angle, usually
+ * center. Disagreement anywhere before tracking is IMPLAUSIBLE.
  *
  * Jam: once the reading HAS tracked the command, a settled turret that reads more than
  * [Params.toleranceDeg] away for [Params.jamMs] is blocked. [jammed] then holds for
@@ -166,8 +217,12 @@ class TurretFeedbackMonitor {
         @JvmField var frozenMoveDeg = 10.0
         @JvmField var frozenMs = 400.0
         @JvmField var mismatchMs = 500.0
-        /** Open-loop estimate within this of the command = arrived. */
+        /** Open-loop estimate within this of the command = arrived; also the stationary band. */
         @JvmField var settledToleranceDeg = 2.0
+        /** The command must stay inside the stationary band this long before arrival is judged. */
+        @JvmField var settleMs = 300.0
+        /** Agreement at two settled commands this far apart before the reading counts as tracking. */
+        @JvmField var trackMinDeg = 30.0
         /** Reading within this of a settled command = on target (tracking, aim-ready, no jam). */
         @JvmField var toleranceDeg = 5.0
         @JvmField var jamMs = 300.0
@@ -181,13 +236,20 @@ class TurretFeedbackMonitor {
     var fault: TurretFeedbackFault = TurretFeedbackFault.NONE
         private set
 
+    /** Likely cause once [fault] is IMPLAUSIBLE ([TurretFeedbackHint.MISMATCH] or REPEATED_JAMS; the Turret may refine it). */
+    var hint: TurretFeedbackHint = TurretFeedbackHint.NONE
+
     val rejected: Boolean get() = fault != TurretFeedbackFault.NONE
 
-    /** The reading agreed with a settled command at least once since [reset]. */
+    /** The reading agreed with settled commands [Params.trackMinDeg] apart since [reset]. */
     var tracked: Boolean = false
         private set
 
     var jammed: Boolean = false
+        private set
+
+    /** The command has been stationary and the estimate arrived (judging is on) this loop. */
+    var settled: Boolean = false
         private set
 
     /** Jams since the reading was last within tolerance of a settled command. */
@@ -202,12 +264,18 @@ class TurretFeedbackMonitor {
     private var anchorVolts = Double.NaN
     private var anchorCommandDeg = Double.NaN
     private var anchorSec = Double.NaN
+    private var stillAnchorDeg = Double.NaN
+    private var stillSinceSec = Double.NaN
+    private var agreedAtDeg = Double.NaN
 
     fun reset() {
         fault = TurretFeedbackFault.NONE
+        hint = TurretFeedbackHint.NONE
         tracked = false
         jammed = false
+        settled = false
         jamCount = 0
+        agreedAtDeg = Double.NaN
         clearTimers()
         jamUntilSec = Double.NaN
     }
@@ -221,6 +289,7 @@ class TurretFeedbackMonitor {
     fun pause() {
         clearTimers()
         jammed = false
+        settled = false
         jamUntilSec = Double.NaN
     }
 
@@ -232,7 +301,14 @@ class TurretFeedbackMonitor {
         if (rejected) return
         val p = params
 
+        // Stationary command: inside a small band around an anchor, re-anchored when it leaves.
+        if (stillAnchorDeg.isNaN() || !(abs(commandDeg - stillAnchorDeg) <= p.settledToleranceDeg)) {
+            stillAnchorDeg = commandDeg
+            stillSinceSec = nowSec
+        }
+
         if (!volts.isFinite() || !measuredDeg.isFinite()) {
+            settled = false
             if (invalidSinceSec.isNaN()) invalidSinceSec = nowSec
             if (held(nowSec, invalidSinceSec, p.invalidMs)) reject(TurretFeedbackFault.NOT_FINITE)
             return
@@ -253,6 +329,7 @@ class TurretFeedbackMonitor {
         }
 
         if (jammed) {
+            settled = false
             if (nowSec >= jamUntilSec) {
                 jammed = false
                 jamSinceSec = Double.NaN
@@ -271,7 +348,7 @@ class TurretFeedbackMonitor {
             }
         }
 
-        val settled = abs(estimateDeg - commandDeg) <= p.settledToleranceDeg
+        settled = held(nowSec, stillSinceSec, p.settleMs) && abs(estimateDeg - commandDeg) <= p.settledToleranceDeg
         val error = abs(measuredDeg - commandDeg)
         if (!settled) {
             mismatchSinceSec = Double.NaN
@@ -279,7 +356,13 @@ class TurretFeedbackMonitor {
             return
         }
         if (error <= p.toleranceDeg) {
-            tracked = true
+            if (!tracked) {
+                if (agreedAtDeg.isNaN()) {
+                    agreedAtDeg = commandDeg
+                } else if (abs(commandDeg - agreedAtDeg) >= p.trackMinDeg) {
+                    tracked = true
+                }
+            }
             jamCount = 0
             mismatchSinceSec = Double.NaN
             jamSinceSec = Double.NaN
@@ -287,17 +370,22 @@ class TurretFeedbackMonitor {
         }
         if (!tracked) {
             if (mismatchSinceSec.isNaN()) mismatchSinceSec = nowSec
-            if (held(nowSec, mismatchSinceSec, p.mismatchMs)) reject(TurretFeedbackFault.IMPLAUSIBLE)
+            if (held(nowSec, mismatchSinceSec, p.mismatchMs)) {
+                hint = TurretFeedbackHint.MISMATCH
+                reject(TurretFeedbackFault.IMPLAUSIBLE)
+            }
             return
         }
         if (jamSinceSec.isNaN()) jamSinceSec = nowSec
         if (held(nowSec, jamSinceSec, p.jamMs)) {
             jamCount++
             if (jamCount >= p.maxJams.coerceAtLeast(1)) {
+                hint = TurretFeedbackHint.REPEATED_JAMS
                 reject(TurretFeedbackFault.IMPLAUSIBLE)
                 return
             }
             jammed = true
+            settled = false
             jamUntilSec = nowSec + p.jamHoldMs / 1000.0
         }
     }
@@ -311,6 +399,7 @@ class TurretFeedbackMonitor {
     private fun reject(why: TurretFeedbackFault) {
         fault = why
         jammed = false
+        settled = false
     }
 
     private fun clearTimers() {
@@ -321,6 +410,8 @@ class TurretFeedbackMonitor {
         anchorVolts = Double.NaN
         anchorCommandDeg = Double.NaN
         anchorSec = Double.NaN
+        stillAnchorDeg = Double.NaN
+        stillSinceSec = Double.NaN
     }
 
     private fun held(nowSec: Double, sinceSec: Double, ms: Double): Boolean =
@@ -337,6 +428,18 @@ class TurretFeedbackMonitor {
             val commandServoDeg = if (commandDeg.isFinite() && ratio != 0.0) sign * commandDeg / ratio else 0.0
             val servoDeg = commandServoDeg + TurretMapping.wrap180(encoderDeg - zeroServoDeg - commandServoDeg)
             return sign * servoDeg * ratio
+        }
+
+        /**
+         * True if the Axon reading [encoderDeg] (0..360, after the configured inversion) agrees with
+         * [commandDeg] within [toleranceDeg] once mirrored (360 - reading): the configured
+         * analogInverted is wrong, or the wire comes from the other, mirrored servo.
+         */
+        fun looksMirrored(encoderDeg: Double, zeroServoDeg: Double, ratio: Double, inverted: Boolean, commandDeg: Double, toleranceDeg: Double): Boolean {
+            if (!encoderDeg.isFinite() || !commandDeg.isFinite()) return false
+            val direct = measuredTurretDeg(encoderDeg, zeroServoDeg, ratio, inverted, commandDeg)
+            val mirrored = measuredTurretDeg(360.0 - encoderDeg, zeroServoDeg, ratio, inverted, commandDeg)
+            return abs(mirrored - commandDeg) <= toleranceDeg && abs(direct - commandDeg) > toleranceDeg
         }
 
         /** Voltage the Axon should report at [commandDeg]: the inverse of [measuredTurretDeg]. */
