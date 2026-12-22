@@ -1,6 +1,8 @@
 package org.firstinspires.ftc.teamcode.control
 
 import org.firstinspires.ftc.teamcode.core.Robot
+import org.firstinspires.ftc.teamcode.subsystem.ShooterConfig
+import org.firstinspires.ftc.teamcode.subsystem.ShotPreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -113,5 +115,17 @@ class ShotModelBuildTest {
         assertTrue(done.await(60, java.util.concurrent.TimeUnit.SECONDS))
         assertEquals("ShotModelBuild", thread)
         assertEquals(ShotModel().also { it.openingBottomIn = 54.0 }.flywheelRpm(60.0), rpm, 0.0)
+    }
+
+    @Test fun failedOrUnbuildableModelUsesTheFixedPresetsNotTheRpmCap() {
+        val failed = changed()
+        failed.failBuildForTest = true
+        failed.startNonBlocking()
+        assertTrue(failed.awaitReady(10_000))
+        assertEquals(ShooterConfig.DEFAULT_NEAR_RPM, ShooterConfig.presetRpm(ShotPreset.NEAR, failed), 0.0)
+        assertEquals(ShooterConfig.DEFAULT_FAR_RPM, ShooterConfig.presetRpm(ShotPreset.FAR, failed), 0.0)
+        val nan = ShotModel().also { it.exitHeightIn = Double.NaN }
+        nan.startNonBlocking()
+        assertEquals(ShooterConfig.DEFAULT_NEAR_RPM, ShooterConfig.presetRpm(ShotPreset.NEAR, nan), 0.0)
     }
 }

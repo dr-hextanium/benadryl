@@ -299,7 +299,7 @@ object ShooterConfig {
             if (model === ShotEnvelope.model) lastPresetRpm[preset.ordinal] = out
             return out
         }
-        if (model.isNonBlocking && !model.isReady) {
+        if (model.isNonBlocking && (!model.isReady || model.buildFailed)) {
             val last = if (model === ShotEnvelope.model) lastPresetRpm[preset.ordinal] else Double.NaN
             if (last.isFinite()) return last
             return minOf(if (preset == ShotPreset.NEAR) DEFAULT_NEAR_RPM else DEFAULT_FAR_RPM, cap)
@@ -309,9 +309,9 @@ object ShooterConfig {
 
     private val lastPresetRpm = DoubleArray(ShotPreset.values().size) { Double.NaN }
 
-    /** NEAR preset rpm with the default shot model, used only while its table is not built yet. */
+    /** NEAR preset rpm with the default shot model, used only while its table is not built yet (or cannot be built). */
     const val DEFAULT_NEAR_RPM = 3020.0
-    /** FAR preset rpm with the default shot model, used only while its table is not built yet. */
+    /** FAR preset rpm with the default shot model, used only while its table is not built yet (or cannot be built). */
     const val DEFAULT_FAR_RPM = 3190.0
 
     /** True once any lut slot holds a measured point (the Shot Table Tuner or a hand edit). */
