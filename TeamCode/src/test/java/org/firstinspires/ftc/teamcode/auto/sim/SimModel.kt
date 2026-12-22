@@ -317,7 +317,7 @@ class World(val alliance: Alliance, val p: SimParams, val noise: Noise, val rng:
     private var threshold = sample(p.firstTipThreshold)
     private var tipStart = Double.NaN
     private var tipEnd = Double.NaN
-    private val inFlight = ArrayList<Triple<Double, CellRole, Boolean>>()
+    private val inFlight = ArrayList<Triple<Double, CellRole, Double>>()
 
     /** TIPs whose threshold was reached by 30 s and that completed (AUTO, 10.5.B). */
     var tips = 0
@@ -345,22 +345,23 @@ class World(val alliance: Alliance, val p: SimParams, val noise: Noise, val rng:
     val tipping: Boolean get() = !tipEnd.isNaN()
 
     /** [scorable] false: launched outside the shot envelope, so it cannot enter (tip chance 0). */
-    fun launch(now: Double, aimed: CellRole, scorable: Boolean) {
-        inFlight += Triple(now + p.flightSec, aimed, scorable)
+    /** [quality] is the shot model's 0..1 forgiveness at the launch pose (0 outside the envelope). */
+    fun launch(now: Double, aimed: CellRole, quality: Double) {
+        inFlight += Triple(now + p.flightSec, aimed, quality)
     }
 
     fun update(now: Double) {
         val it = inFlight.iterator()
         while (it.hasNext()) {
-            val (at, aimed, scorable) = it.next()
+            val (at, aimed, quality) = it.next()
             if (at > now) continue
             it.remove()
-            if (scorable) arrive(at, aimed)
+            if (quality > 0.0) arrive(at, aimed, quality)
         }
         if (!tipEnd.isNaN() && now >= tipEnd) completeTip(now)
     }
 
-    private fun arrive(at: Double, aimed: CellRole) {
+    private fun arrive(at: Double, aimed: CellRole, quality: Double) {
         if (tipping) {
             if (rng.nextDouble() < p.disruptProb) {
                 events += "%.2f TIP disrupted by a late POLLEN".format(at)
@@ -375,7 +376,7 @@ class World(val alliance: Alliance, val p: SimParams, val noise: Noise, val rng:
             events += "%.2f POLLEN launched at the DOWN CELL $aimed".format(at)
             return
         }
-        if (rng.nextDouble() >= p.makeProb) return
+        if (rng.nextDouble() >= p.makeProb * quality) return
         pollen[up] = pollen.getValue(up) + 1
         if (pollen.getValue(up) >= threshold) {
             tipStart = at

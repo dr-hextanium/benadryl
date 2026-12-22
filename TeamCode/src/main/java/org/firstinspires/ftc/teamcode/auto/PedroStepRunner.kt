@@ -261,7 +261,7 @@ class ShootPhase(
         if (abortReason != null) return
         val h = follower.headingRad
         aim.solve(follower.x, follower.y, h, cell, solution)
-        // Never launch outside the shot envelope: there the ball cannot arrive descending.
+        // Never launch outside the shot envelope: the shot model has no robust rpm window there.
         val valid = follower.poseValid && solution.valid && ShotEnvelope.contains(follower.x, follower.y, cell)
         m.turret.aimAt(Math.toDegrees(solution.fieldRad), Math.toDegrees(h), valid)
         m.shooter.spinForDistance(if (valid) solution.distanceIn else Double.NaN, ShotPreset.NEAR)

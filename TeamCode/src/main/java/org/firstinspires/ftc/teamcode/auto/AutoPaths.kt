@@ -39,16 +39,14 @@ object AutoPaths {
     @JvmField var farLeaveY = 119.53
     @JvmField var farLeaveHeadingDeg = 270.0
 
-    // ---- Shot envelope (shooter model: fixed 58 deg launch, 13.8 in exit, 4000 rpm max). ----
+    // ---- Shot distance (shooter aperture model, control.ShotModel, `shot.*`). ----
     /**
-     * Horizontal distance (in) from the up-CELL opening center to shoot from. The ball only arrives
-     * descending into the CELL between about 74 and 150 in; 95 is mid-envelope, robust to slip.
+     * Horizontal distance (in) from the up-CELL opening center to shoot from. The envelope itself
+     * comes from the shot model ([ShotEnvelope]); this only says where in it to stand. Default:
+     * the robust middle of the envelope reachable from our half (docs/AUTO.md section 1).
      * Shooting poses are searched ([ShotEnvelope]), never hand-placed.
      */
-    @JvmField var shotDistanceIn = 95.0
-    /** Hard envelope enforced by the planner, the shoot phase and the simulator (in). */
-    @JvmField var shotDistanceMinIn = 80.0
-    @JvmField var shotDistanceMaxIn = 130.0
+    @JvmField var shotDistanceIn = 50.0
 
     // ---- Collect: approach pose, then a slow drive to the pickup pose with the intake on. ----
     // Element positions: field.FieldMap (gardenPollen, spillZone, loadingZonePreloads).
@@ -114,8 +112,7 @@ object AutoPaths {
             "audLeaveX" to ::audLeaveX, "audLeaveY" to ::audLeaveY, "audLeaveHeadingDeg" to ::audLeaveHeadingDeg,
             "farStartX" to ::farStartX, "farStartY" to ::farStartY, "farStartHeadingDeg" to ::farStartHeadingDeg,
             "farLeaveX" to ::farLeaveX, "farLeaveY" to ::farLeaveY, "farLeaveHeadingDeg" to ::farLeaveHeadingDeg,
-            "shotDistanceIn" to ::shotDistanceIn, "shotDistanceMinIn" to ::shotDistanceMinIn,
-            "shotDistanceMaxIn" to ::shotDistanceMaxIn,
+            "shotDistanceIn" to ::shotDistanceIn,
             "gardenApproachX" to ::gardenApproachX, "gardenApproachY" to ::gardenApproachY,
             "gardenPickupX" to ::gardenPickupX, "gardenPickupY" to ::gardenPickupY, "gardenHeadingDeg" to ::gardenHeadingDeg,
             "loadingApproachX" to ::loadingApproachX, "loadingApproachY" to ::loadingApproachY,

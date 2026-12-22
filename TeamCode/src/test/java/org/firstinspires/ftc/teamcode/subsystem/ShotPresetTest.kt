@@ -38,7 +38,7 @@ class ShotPresetTest {
     }
 
     @Test fun aDistanceOutsideTheEnvelopeIsClampedToIt() {
-        ShooterConfig.nearDistanceIn = 10.0 // inside the minimum: the ball would still be rising
+        ShooterConfig.nearDistanceIn = 10.0 // under the opening: nothing scores
         assertEquals(model.flywheelRpm(model.minRangeIn), ShooterConfig.presetRpm(ShotPreset.NEAR), 1e-6)
         ShooterConfig.farDistanceIn = 500.0
         assertEquals(model.flywheelRpm(model.maxRangeIn), ShooterConfig.presetRpm(ShotPreset.FAR), 1e-6)

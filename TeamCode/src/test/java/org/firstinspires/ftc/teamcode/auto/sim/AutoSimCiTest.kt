@@ -1,6 +1,8 @@
 package org.firstinspires.ftc.teamcode.auto.sim
 
-import org.firstinspires.ftc.teamcode.auto.AutoPaths
+import org.firstinspires.ftc.teamcode.auto.AutoTiming
+import org.firstinspires.ftc.teamcode.control.ShotEnvelope
+import org.firstinspires.ftc.teamcode.control.ShotModel
 import org.firstinspires.ftc.teamcode.auto.builder.AutoConfig
 import org.firstinspires.ftc.teamcode.auto.builder.Preset
 import org.firstinspires.ftc.teamcode.auto.builder.Presets
@@ -17,8 +19,8 @@ import kotlin.random.Random
  * rule violation fails the build. T0/T1 run on the untuned drive profile (what the robot has
  * today), T2/T3 on the tuned one (they stay NEEDS TUNING until then).
  *
- * Also runs with a hypothetical shot envelope that reaches our half, so the shooting and collect
- * paths are exercised even though the default envelope makes AUTO launches impossible.
+ * Also runs with a slip so low the wheel cannot reach the CELL (no envelope), so the no-shot paths
+ * (shooting steps skipped, dry feed) stay legal too.
  */
 class AutoSimCiTest {
     private val presets = Preset.values().filter { it != Preset.CUSTOM }
@@ -49,7 +51,7 @@ class AutoSimCiTest {
     fun everyPresetIsLegalOnBothAlliancesUnderTimingNoise() = runAll("default envelope")
 
     @Test
-    fun everyPresetIsLegalWhenShotsAreReachable() = withEnvelope(50.0, 40.0, 70.0) { runAll("reachable envelope") }
+    fun everyPresetIsLegalWhenNoShotIsReachable() = withModel({ slipEfficiency = 0.35 }) { runAll("no envelope") }
 
     @Test
     fun blueIsRedRotated() {
@@ -63,26 +65,36 @@ class AutoSimCiTest {
 
     @Test
     fun simulatorCatchesALaunchOutsideTheEnvelopeAsZeroTipChance() {
-        // Default envelope: every shooting preset scores no TIP and never launches.
-        for (preset in listOf(Preset.PRELOAD_TIP_PARK, Preset.GARDEN_TIP_PARK, Preset.GARDEN_LZ_CYCLE)) {
-            val r = AutoSim(Alliance.RED, AutoConfig(preset.defaultStart(Alliance.RED)!!, 0.0, preset, Presets.stepsFor(preset))).run()
-            assertEquals(0, r.tips)
-            assertTrue(r.violations.isEmpty())
+        // Without an envelope (wheel too slow) every shooting preset scores no TIP and never launches.
+        withModel({ slipEfficiency = 0.35 }) {
+            for (preset in listOf(Preset.PRELOAD_TIP_PARK, Preset.GARDEN_TIP_PARK, Preset.GARDEN_LZ_CYCLE)) {
+                val r = AutoSim(Alliance.RED, AutoConfig(preset.defaultStart(Alliance.RED)!!, 0.0, preset, Presets.stepsFor(preset))).run()
+                assertEquals(0, r.tips)
+                assertTrue(r.violations.isEmpty())
+            }
         }
     }
 
+    @Test
+    fun theDefaultModelTipsFromOurHalf() {
+        val r = SimEval.evaluate(
+            Alliance.RED, AutoConfig(Preset.PRELOAD_TIP_PARK.defaultStart(Alliance.RED)!!, 0.0, Preset.PRELOAD_TIP_PARK, Presets.preloadTipPark()),
+            Scenario.of(Alliance.RED, AutoConfig(Preset.PRELOAD_TIP_PARK.defaultStart(Alliance.RED)!!, 0.0, Preset.PRELOAD_TIP_PARK, Presets.preloadTipPark())),
+            SimParams.UNTUNED, 60, AutoTiming.firstTipShots,
+        )
+        assertTrue("TIP rate ${r.tipRate}", r.tipRate > 0.5)
+    }
+
     companion object {
-        fun <T> withEnvelope(want: Double, lo: Double, hi: Double, body: () -> T): T {
-            val saved = Triple(AutoPaths.shotDistanceIn, AutoPaths.shotDistanceMinIn, AutoPaths.shotDistanceMaxIn)
+        /** Runs [body] with the shared shot model changed by [change], then restores every field. */
+        fun <T> withModel(change: ShotModel.() -> Unit, body: () -> T): T {
+            val m = ShotEnvelope.model
+            val saved = ShotModel().also { it.copyFrom(m) }
             try {
-                AutoPaths.shotDistanceIn = want
-                AutoPaths.shotDistanceMinIn = lo
-                AutoPaths.shotDistanceMaxIn = hi
+                m.change()
                 return body()
             } finally {
-                AutoPaths.shotDistanceIn = saved.first
-                AutoPaths.shotDistanceMinIn = saved.second
-                AutoPaths.shotDistanceMaxIn = saved.third
+                m.copyFrom(saved)
             }
         }
     }

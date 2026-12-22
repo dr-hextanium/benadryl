@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.auto
 
+import org.firstinspires.ftc.teamcode.control.ShotModel
 import org.firstinspires.ftc.teamcode.core.Alliance
 import org.firstinspires.ftc.teamcode.core.Field
 import org.firstinspires.ftc.teamcode.field.CellOpening
@@ -7,52 +8,73 @@ import org.firstinspires.ftc.teamcode.field.CellRole
 import org.firstinspires.ftc.teamcode.field.FieldMap
 import org.firstinspires.ftc.teamcode.field.FieldPose
 import kotlin.math.abs
-import kotlin.math.cos
+import kotlin.math.acos
 import kotlin.math.hypot
+import org.firstinspires.ftc.teamcode.control.ShotEnvelope as Shot
 
 /**
- * Where a shot can score. Shooter model (fixed 58 deg launch, 13.8 in exit height, 4000 rpm max):
- * the ball arrives DESCENDING into the up CELL only from [AutoPaths.shotDistanceMinIn] to
- * [AutoPaths.shotDistanceMaxIn] horizontal inches from the opening center, and only from the side
- * the opening faces (within [MAX_APPROACH_DEG] of its outward normal, as AimSolver). Closer than
- * that the ball is still rising.
+ * Where a shot can score, from the shooter's aperture model ([ShotModel], `shot.*`): a launch
+ * from (x, y) scores when it faces the opening (within [MAX_APPROACH_DEG] of its outward normal,
+ * as AimSolver) and the model has a robust rpm window at that horizontal distance and approach
+ * angle. A ball may still be rising when it enters, so the envelope reaches our half (docs/AUTO.md).
  *
- * Geometry note (docs/AUTO.md): the farthest a robot center on our half can get from either of
- * our CELL openings, on the side it faces, is about 64 in (our corner), so with the default
- * envelope [bestPose] finds nothing and AUTO cannot launch. That is the shooter model's verdict,
- * not a planner limit.
+ * [bestPose] picks, among the poses on our half the planner accepts, the one whose distance is
+ * nearest [AutoPaths.shotDistanceIn], preferring the most forgiving shot ([quality]) on ties.
  */
 object ShotEnvelope {
     const val MAX_APPROACH_DEG = 65.0
     private const val GRID_IN = 2.0
 
-    private data class Key(val alliance: Alliance, val role: CellRole, val want: Double, val lo: Double, val hi: Double, val margin: Double)
+    private class Key(val alliance: Alliance, val role: CellRole, val want: Double, val margin: Double, val model: List<Double>) {
+        override fun equals(other: Any?): Boolean = other is Key && other.alliance == alliance && other.role == role &&
+            other.want == want && other.margin == margin && other.model == model
+        override fun hashCode(): Int = ((alliance.hashCode() * 31 + role.hashCode()) * 31 + want.hashCode()) * 31 + model.hashCode()
+    }
 
     private val cache = HashMap<Key, FieldPose?>()
 
+    val model: ShotModel get() = Shot.model
+
     fun distanceIn(x: Double, y: Double, cell: CellOpening): Double = hypot(x - cell.center.x, y - cell.center.y)
 
-    /** True if a launch from (x, y) can score in [cell]: in range and on the side it faces. */
-    fun contains(x: Double, y: Double, cell: CellOpening): Boolean {
+    /** Angle between the shot's horizontal direction and the opening's outward normal, degrees. */
+    fun approachDeg(x: Double, y: Double, cell: CellOpening): Double {
         val d = distanceIn(x, y, cell)
-        if (d < AutoPaths.shotDistanceMinIn || d > AutoPaths.shotDistanceMaxIn) return false
-        val nx = cell.normal.x
-        val ny = cell.normal.y
-        val nh = hypot(nx, ny)
-        val facing = ((x - cell.center.x) * nx + (y - cell.center.y) * ny) / (d * nh)
-        return facing >= cos(Math.toRadians(MAX_APPROACH_DEG))
+        val nh = hypot(cell.normal.x, cell.normal.y)
+        if (d < 1e-9 || nh < 1e-9) return Double.NaN
+        val c = ((x - cell.center.x) * cell.normal.x + (y - cell.center.y) * cell.normal.y) / (d * nh)
+        return Math.toDegrees(acos(c.coerceIn(-1.0, 1.0)))
+    }
+
+    /** True if a launch from (x, y) can score in [cell]: on the side it faces and in the model's envelope. */
+    fun contains(x: Double, y: Double, cell: CellOpening): Boolean = quality(x, y, cell) > 0.0
+
+    /** The model's [ShotModel.quality] for a launch from (x, y); 0 outside the envelope or facing. */
+    fun quality(x: Double, y: Double, cell: CellOpening): Double {
+        val a = approachDeg(x, y, cell)
+        if (!(a <= MAX_APPROACH_DEG)) return 0.0
+        return model.quality(distanceIn(x, y, cell), a)
     }
 
     /**
      * The pose on our half, safe for the planner ([AutoPlanner.poseProblem]) and inside the
      * envelope, whose distance is nearest [AutoPaths.shotDistanceIn]; null if there is none.
-     * Searched once per envelope setting on a [GRID_IN] grid, headings 0/90/180/270 (the turret aims).
+     * Searched once per setting on a [GRID_IN] grid, headings 0/90/180/270 (the turret aims).
      */
     @Synchronized
     fun bestPose(alliance: Alliance, role: CellRole): FieldPose? {
-        val p = AutoPaths
-        val key = Key(alliance, role, p.shotDistanceIn, p.shotDistanceMinIn, p.shotDistanceMaxIn, AutoTiming.keepOutMarginIn)
-        return cache.getOrPut(key) { search(alliance, role) }
+        // Searched in the red frame and rotated, so blue is exactly red rotated (the field is).
+        val key = Key(Alliance.RED, role, AutoPaths.shotDistanceIn, AutoTiming.keepOutMarginIn, modelKey())
+        val red = cache.getOrPut(key) { search(Alliance.RED, role) } ?: return null
+        return if (alliance == Alliance.RED) red else FieldMap.forAlliance(alliance, red)
+    }
+
+    private fun modelKey(): List<Double> = with(model) {
+        listOf(
+            launchAngleDeg, exitHeightIn, wheelDiameterMm, slipEfficiency, maxRpm, ballRadiusIn, dragPerIn,
+            openingBottomIn, openingHeightIn, openingWidthIn, openingTiltDeg, cellDepthIn, edgeMarginIn,
+            wallRestitution, minWindowRpm,
+        )
     }
 
     private fun search(alliance: Alliance, role: CellRole): FieldPose? {
@@ -60,18 +82,23 @@ object ShotEnvelope {
         val cell = FieldMap.cellOpening(alliance, role)
         var best: FieldPose? = null
         var bestErr = Double.POSITIVE_INFINITY
+        var bestQ = 0.0
         var x = Field.WALL_INNER_MIN
         while (x <= Field.WALL_INNER_MAX) {
             var y = Field.WALL_INNER_MIN
             while (y <= Field.WALL_INNER_MAX) {
-                if (contains(x, y, cell)) {
+                val q = quality(x, y, cell)
+                if (q > 0.0) {
                     val err = abs(distanceIn(x, y, cell) - AutoPaths.shotDistanceIn)
-                    if (err < bestErr) {
+                    // Distance first (to within 1 in), then the more forgiving shot.
+                    val better = err < bestErr - 1.0 || (err < bestErr + 1.0 && q > bestQ) || best == null
+                    if (better) {
                         for (deg in intArrayOf(90, 270, 0, 180)) {
                             val pose = FieldPose(x, y, Math.toRadians(deg.toDouble()))
                             if (planner.poseProblem(pose) == null) {
                                 best = pose
                                 bestErr = err
+                                bestQ = q
                                 break
                             }
                         }
@@ -84,27 +111,59 @@ object ShotEnvelope {
         return best
     }
 
-    /** Farthest in-facing distance any safe pose on our half reaches from [role]'s opening (in). */
+    /** Farthest facing distance any safe pose on our half reaches from [role]'s opening (in). */
     fun farthestSafeDistance(alliance: Alliance, role: CellRole): Double {
+        var far = 0.0
+        forEachSafeFacing(alliance, role, 0.5) { d, _ -> if (d > far) far = d }
+        return far
+    }
+
+    /**
+     * Shortest and longest distances at which some safe pose on our half (facing the opening)
+     * is inside the envelope, and the robust middle between them; NaN when none is.
+     */
+    fun reachableEnvelope(alliance: Alliance, role: CellRole, stepIn: Double = 1.0): DoubleArray =
+        reachableEnvelope(safeFacingPoints(alliance, role, stepIn))
+
+    /** [reachableEnvelope] over precomputed [safeFacingPoints] (distance, approach deg) pairs. */
+    fun reachableEnvelope(points: List<DoubleArray>): DoubleArray {
+        var lo = Double.NaN
+        var hi = Double.NaN
+        for (p in points) {
+            if (model.quality(p[0], p[1]) <= 0.0) continue
+            if (lo.isNaN() || p[0] < lo) lo = p[0]
+            if (hi.isNaN() || p[0] > hi) hi = p[0]
+        }
+        return doubleArrayOf(lo, hi, 0.5 * (lo + hi))
+    }
+
+    /** (distance, approach deg) of every safe pose on our half facing [role]'s opening, on a [stepIn] grid. */
+    fun safeFacingPoints(alliance: Alliance, role: CellRole, stepIn: Double = 1.0): List<DoubleArray> {
+        val cell = FieldMap.cellOpening(alliance, role)
+        val out = ArrayList<DoubleArray>()
+        forEachSafeFacing(alliance, role, stepIn) { d, xy -> out += doubleArrayOf(d, approachDeg(xy[0], xy[1], cell)) }
+        return out
+    }
+
+    private inline fun forEachSafeFacing(alliance: Alliance, role: CellRole, step: Double, body: (Double, DoubleArray) -> Unit) {
         val planner = AutoPlanner(alliance)
         val cell = FieldMap.cellOpening(alliance, role)
-        var far = 0.0
+        val xy = DoubleArray(2)
         var x = Field.WALL_INNER_MIN
         while (x <= Field.WALL_INNER_MAX) {
             var y = Field.WALL_INNER_MIN
             while (y <= Field.WALL_INNER_MAX) {
-                val d = distanceIn(x, y, cell)
-                val facing = ((x - cell.center.x) * cell.normal.x + (y - cell.center.y) * cell.normal.y) /
-                    (d * hypot(cell.normal.x, cell.normal.y))
-                if (d > far && facing >= cos(Math.toRadians(MAX_APPROACH_DEG)) &&
+                val a = approachDeg(x, y, cell)
+                if (a <= MAX_APPROACH_DEG &&
                     intArrayOf(0, 90).any { planner.poseProblem(FieldPose(x, y, Math.toRadians(it.toDouble()))) == null }
                 ) {
-                    far = d
+                    xy[0] = x
+                    xy[1] = y
+                    body(distanceIn(x, y, cell), xy)
                 }
-                y += 0.5
+                y += step
             }
-            x += 0.5
+            x += step
         }
-        return far
     }
 }

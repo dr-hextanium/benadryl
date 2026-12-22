@@ -19,6 +19,7 @@ import org.firstinspires.ftc.teamcode.auto.builder.ConfigCodec
 import org.firstinspires.ftc.teamcode.auto.builder.StartPosition
 import org.firstinspires.ftc.teamcode.auto.builder.StepTimes
 import org.firstinspires.ftc.teamcode.control.TimeSource
+import org.firstinspires.ftc.teamcode.core.PanelsSwitch
 import org.firstinspires.ftc.teamcode.core.Alliance
 import org.firstinspires.ftc.teamcode.core.Devices
 import org.firstinspires.ftc.teamcode.core.Globals
@@ -58,6 +59,7 @@ object SafeAutoConfig {
 class SafeLeavePark : LinearOpMode() {
     override fun runOpMode() {
         Robot.init(hardwareMap)
+        PanelsSwitch.enforceForMatch(this)
         Tunables.load().error?.let { Robot.warn("tuning.json: $it") }
         AutoPaths.hashCode() // register tunables
         AutoTiming.hashCode()

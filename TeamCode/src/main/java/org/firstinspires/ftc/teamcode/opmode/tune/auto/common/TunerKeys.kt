@@ -32,6 +32,19 @@ object TunerKeys {
     const val SHOOTER_OVERCURRENT_AMPS = "shooter.overcurrentAmps"
     const val SHOOTER_OVERCURRENT_MS = "shooter.overcurrentMs"
 
+    // ---- Shot model (ShotEnvelope.model) and shot table (ShooterConfig), Shot Table Tuner ----
+    /** Ball speed / wheel surface speed (fraction). */
+    const val SHOT_SLIP_EFFICIENCY = "shot.slipEfficiency"
+    /** Launch elevation, degrees above horizontal. */
+    const val SHOT_LAUNCH_ANGLE_DEG = "shot.launchAngleDeg"
+    /** Measured table slots: distance (in) and flywheel rpm, slot i of each list is one point. */
+    val SHOOTER_LUT_DISTANCE: List<String> = listOf(
+        "shooter.lutD0", "shooter.lutD1", "shooter.lutD2", "shooter.lutD3", "shooter.lutD4", "shooter.lutD5",
+    )
+    val SHOOTER_LUT_RPM: List<String> = listOf(
+        "shooter.lutRpm0", "shooter.lutRpm1", "shooter.lutRpm2", "shooter.lutRpm3", "shooter.lutRpm4", "shooter.lutRpm5",
+    )
+
     // ---- Intake (IntakeConfig): amps, milliseconds, milliseconds ----
     const val INTAKE_JAM_THRESHOLD_AMPS = "intake.jamThresholdAmps"
     const val INTAKE_JAM_STALL_MS = "intake.jamStallMs"
@@ -166,6 +179,7 @@ object TunerKeys {
         SHOOTER_LEFT_REVERSED, SHOOTER_RIGHT_REVERSED,
         SHOOTER_JAM_STALL_FRACTION, SHOOTER_STALL_CURRENT_AMPS, SHOOTER_JAM_MIN_AMPS, SHOOTER_JAM_MS, SHOOTER_JAM_BLANKING_MS, SHOOTER_JAM_COOLDOWN_MS,
         SHOOTER_JAM_MAX_RETRIES, SHOOTER_OVERCURRENT_AMPS, SHOOTER_OVERCURRENT_MS,
+        SHOT_SLIP_EFFICIENCY, SHOT_LAUNCH_ANGLE_DEG,
         INTAKE_JAM_THRESHOLD_AMPS, INTAKE_JAM_STALL_MS, INTAKE_JAM_BLANKING_MS, INTAKE_REVERSED,
         TURRET_MIRRORED, TURRET_RIGHT_TRIM, TURRET_CENTER_POSITION, TURRET_SOFT_MIN_DEG, TURRET_SOFT_MAX_DEG,
         TURRET_ESTIMATED_SPEED_DEG_PER_SEC, TURRET_ANALOG_INVERTED, TURRET_ANALOG_MAX_VOLTAGE,
@@ -183,7 +197,7 @@ object TunerKeys {
         PEDRO_STRAFE_TRANSLATIONAL_SECONDARY_P, PEDRO_COAST_KV, PEDRO_BRAKE_KV, PEDRO_FORESIGHT_TUNED,
         PEDRO_FORWARD_ENCODER_REVERSED, PEDRO_STRAFE_ENCODER_REVERSED, PEDRO_FORWARD_POD_Y, PEDRO_STRAFE_POD_X,
         PEDRO_CUSTOM_ENCODER_RESOLUTION_TICKS_PER_MM,
-    )
+    ) + SHOOTER_LUT_DISTANCE + SHOOTER_LUT_RPM
 
     /**
      * Convert a gain per motor-encoder tick/s (what the flywheel tuner measures) to the Shooter's

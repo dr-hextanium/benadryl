@@ -81,6 +81,7 @@ abstract class OpModeBase : OpMode() {
     final override fun init() {
         telemetry.msTransmissionInterval = telemetryIntervalMs.toInt()
         Robot.init(hardwareMap)
+        PanelsSwitch.enforceForMatch(this)
         Devices.clear()
         tunablesReport = Tunables.load()
         onInit()

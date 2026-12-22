@@ -9,6 +9,10 @@ object RobotFiles {
     const val TUNING = "$ROOT/tuning.json"
     const val POSE = "$ROOT/pose.json"
     const val HIVE = "$ROOT/hive.json"
+    /** Shot Table Tuner points, one `distanceIn,rpm,made,approachDeg` line per shot. */
+    const val SHOTS = "$ROOT/shots.csv"
+    /** Panels on/off flag (Util > Panels On/Off): "on" or "off"; missing means off. */
+    const val PANELS = "$ROOT/panels.txt"
 
     /**
      * Write [text] to [file] atomically: a temp file, flushed to the device (fsync), then a rename,

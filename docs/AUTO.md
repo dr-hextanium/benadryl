@@ -10,30 +10,100 @@ The simulator runs the real `AutoPlanCompiler` output (watchdog, park reserve, m
 
 ## 1. Verdict
 
-- **No AUTO TIP is possible with the current shooter model.** It scores only from 80.0 to 130.0 in (horizontal, opening center) on the side the opening faces. The farthest any safe pose on our half gets is 64.2 in from our START_UP CELL and 64.4 in from START_DOWN (our corner). So `ShotEnvelope.bestPose` finds nothing, shooting steps abort without launching, and every preset scores LEAVE + PARK = 8 at best. Fix on the shooter side: a hood or a lower launch angle that scores at 40 to 70 in. Section 4 shows what the presets are worth then.
-- Every preset is legal (no violation) on both alliances under timing noise of +/-20%, for both envelopes (`AutoSimCiTest`).
-- Optimal starts (red frame; blue is the 180 deg rotation, so red's audience half is blue's far half):
-  - T0 and the T0 delay presets: far half, **(14.5, 133.5) heading 270**, on the far wall between the red corner and FLOWER F1, right above the LOADING ZONE. LEAVE + PARK takes about 1 s of driving.
-  - T1 to T3: audience half, **(10.5, 20.5) heading 90**, on the side wall below FLOWER F3 and clear of the GARDEN. Best start for every shooting tier once a shot is reachable (section 3).
+- **AUTO can TIP from our half.** The shot model (`control.ShotModel`, section 2) lets a ball enter the up CELL while still rising, as long as it crosses the tilted opening moving inward, clear of the lip, and stays in the CELL. With the CAD launch (58 deg, slip 0.5) a safe pose on our half scores into START_UP from 35.7 to 63.4 in and into START_DOWN from 35.8 to 64.1 in (farthest safe facing pose: 63.4 / 64.1 in). `auto.shotDistanceIn` = 50.0 in, the middle of that reachable band. Shot poses: START_UP (23.5, 21.5), 50 in, 46 deg off-axis, 321 rpm window; START_DOWN (23.5, 123.5), 51 in, 45 deg off-axis, 322 rpm window.
+- The old rule (ball must arrive descending 20 to 45 deg, so 74 to 150 in) was a heuristic. It put every shot past the 64 in our half can reach and made every preset worth LEAVE + PARK = 8.
+- Every preset is legal (no violation) on both alliances under timing noise of +/-20%, with the default model and with no envelope at all (`AutoSimCiTest`).
+- Optimal starts (red frame; blue is the 180 deg rotation, so red's audience half is blue's far half), from section 4:
+  - T0 Leave + park: FAR half, **(14.5, 133.5, 270 deg)**, 8.00 expected points, worst 0.5 s.
+  - T1 Preload tip + park: AUDIENCE half, **(10.5, 20.5, 90 deg)**, 24.00 expected points, worst 7.7 s.
+  - T2 Tip + garden + park: AUDIENCE half, **(10.5, 20.5, 90 deg)**, 23.07 expected points, worst 16.4 s.
 - SWARM RP (alliance LEAVE + PARK >= 16): we give at most 8 in AUTO plus 5 for TELEOP PARK = 13, so the partner must supply at least 3 (its LEAVE).
+- Everything hangs on slip (section 2): at 0.35 the wheel cannot reach the CELL at all; from 0.40 up our half always has a band, but past it (TELEOP range) the straight-on envelope depends strongly on slip and launch angle. Measure both first (Shot Table Tuner).
 
-## 2. Presets, default shooter envelope (80.0 to 130.0 in)
+## 2. Shot model
 
-300 Monte Carlo runs each, red (blue is identical by rotation; asserted in CI). T0/T1 on the untuned drive profile (path speed capped at 0.5 until `pedro.foresightTuned`), T2/T3 tuned. Worst time is the slowest of all runs and the all-+20% corner. Max safe delay: longest start delay that keeps the points, no violation and a worst case of at most 29 s.
+Point-mass ball (radius 1.4 in, drag off), launched at `shot.launchAngleDeg` from 13.8 in. It scores when it (1) stays 1.4 in clear of every opening edge until it is through, (2) crosses the opening plane (20 x 14 in, tilted 60 deg, bottom edge 53.5 in) inside the opening shrunk by that clearance, moving inward (velocity . outward normal < 0), and (3) stays in the 12 in deep box: wall bounces keep 0.5 of the into-wall speed, and the ball must reach the CELL floor before its center comes back out. A distance is in the envelope when its rpm window (capped at 3800) is at least `shot.minWindowRpm` = 160 rpm wide (twice the 80 rpm ready tolerance). The shooter's rpm for a distance is the window center.
+
+### Default model (58 deg, slip 0.5)
+
+| Distance (in) | Window straight on (rpm) | Center | Width | Width 45 deg off-axis |
+|---|---|---|---|---|
+| 35 | none | - | 0 | 0 |
+| 40 | 3126-3564 | 3345 | 438 | 217 |
+| 45 | 2923-3317 | 3120 | 395 | 313 |
+| 50 | 2847-3201 | 3024 | 354 | 322 |
+| 55 | 2831-3153 | 2992 | 322 | 316 |
+| 60 | 2843-3139 | 2991 | 296 | 304 |
+| 65 | 2871-3053 | 2962 | 181 | 289 |
+| 70 | 2909-3059 | 2984 | 149 | 275 |
+| 80 | 3000-3157 | 3079 | 156 | 252 |
+| 90 | 3102-3270 | 3186 | 168 | 233 |
+| 100 | 3208-3372 | 3290 | 164 | 217 |
+| 110 | 3314-3476 | 3395 | 162 | 205 |
+| 120 | 3420-3583 | 3501 | 164 | 193 |
+| 130 | 3524-3687 | 3605 | 163 | 184 |
+| 140 | 3627-3782 | 3705 | 155 | 176 |
+| 150 | 3728-3800 | 3764 | 72 | 83 |
+
+Straight on, the window is widest at 40 to 60 in (300 to 440 rpm) and about 160 rpm from 65 in out: past about 65 in a fast ball hits the back wall hard enough to bounce back out. Off-axis shots see a deeper box and keep wider windows.
+
+### Straight-on envelope (in) by slip efficiency and launch angle
+
+| Slip \ launch | 55 deg | 56 deg | 57 deg | 58 deg | 59 deg | 60 deg | 61 deg |
+|---|---|---|---|---|---|---|---|
+| 0.35 | none | none | none | none | none | none | none |
+| 0.40 | none | 54-62 | 49-65 | 46-70 | 43-71 | 41-71 | 39-71 |
+| 0.45 | 44-65 | 42-63 | 40-64, 90-106 | 39-106 | 37-105 | 36-104 | 34-103 |
+| 0.50 | 41-64 | 39-63 | 38-63 | 36-67, 72-73, 75-76, 82-82, 86-87, 89-133 | 35-128 | 34-124 | 32-120 |
+| 0.55 | 39-63 | 38-63 | 36-63 | 35-65 | 34-111 | 32-107 | 32-103 |
+| 0.60 | 38-63 | 36-63 | 35-63 | 34-63 | 33-68 | 32-94 | 32-91 |
+| 0.65 | 37-63 | 36-63 | 34-63 | 33-63 | 32-65 | 32-74 | 32-81 |
+| 0.70 | 36-63 | 35-63 | 34-63 | 33-63 | 33-65 | 32-67 | 32-73 |
+| 0.75 | 36-63 | 35-62 | 34-62 | 33-62 | 33-64 | 32-66 | 32-67 |
+
+### Reachable from our half (START_UP, any facing safe pose, in)
+
+| Slip \ launch | 55 deg | 56 deg | 57 deg | 58 deg | 59 deg | 60 deg | 61 deg |
+|---|---|---|---|---|---|---|---|
+| 0.35 | none | none | none | none | none | none | none |
+| 0.40 | none | 55-63 | 49-63 | 46-63 | 43-63 | 40-63 | 38-63 |
+| 0.45 | 44-63 | 42-63 | 40-63 | 38-63 | 37-63 | 35-63 | 34-63 |
+| 0.50 | 40-63 | 39-63 | 37-63 | 36-63 | 35-63 | 33-63 | 32-63 |
+| 0.55 | 39-63 | 37-63 | 36-63 | 35-63 | 33-63 | 32-63 | 32-63 |
+| 0.60 | 38-63 | 36-63 | 35-63 | 34-63 | 33-63 | 32-63 | 32-63 |
+| 0.65 | 37-63 | 36-63 | 34-63 | 34-63 | 33-63 | 32-63 | 32-63 |
+| 0.70 | 36-63 | 35-63 | 34-63 | 34-63 | 33-63 | 32-63 | 32-63 |
+| 0.75 | 36-63 | 35-63 | 34-63 | 34-63 | 33-63 | 32-63 | 32-63 |
+
+### Wall restitution (58 deg, slip 0.5)
+
+| Wall restitution | Straight-on envelope (in) | Reachable from our half (in) | Window at 50 in (rpm) |
+|---|---|---|---|
+| 0.0 | 36-133 | 36-63 | 354 |
+| 0.3 | 36-133 | 36-63 | 354 |
+| 0.5 | 36-67, 72-73, 75-76, 82-82, 86-87, 89-133 | 36-63 | 354 |
+| 0.7 | 36-52 | 36-63 | 218 |
+| 0.9 | 36-51 | 36-61 | 180 |
+
+Reading: slip 0.35 cannot reach the opening under the 3800 rpm cap at any angle. From 0.40 up (0.45 at 55 deg) our half always has a band, from 32 to 55 in out to the 63 in our half reaches. Higher slip lowers the rpm, so the same ball-speed window spans fewer rpm and the robust band narrows. Bouncier walls (restitution 0.7 and up) let fast shots bounce back out and shrink the window. Tune slip and launch angle with the Shot Table Tuner before trusting any number here.
+
+## 3. Presets
+
+300 Monte Carlo runs each, red (blue is identical by rotation; asserted in CI). T0/T1 on the untuned drive profile (path speed capped at 0.5 until `pedro.foresightTuned`), T2/T3 tuned. Worst time is the slowest of all runs and the all-+20% corner. Max safe delay: longest start delay that keeps the points, no violation and a worst case of at most 29 s. The make rate per POLLEN is the base rate times the shot quality at the launch pose (0 outside the envelope, 0.5 at the robust margin, 1 at twice it).
 
 | Preset | Start (red frame) | Steps | Exp. pts | P10 | TIP rate | LEAVE / PARK | Mean / worst time (s) | G402 / keep-out margin (in) | Head start | Down-CELL risk | Max safe delay (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | Leave only | Far half (14.5, 133.5, 270 deg) | Leave | 8.00 | 8.0 | 0.00 | 1.00 / 1.00 | 0.4 / 0.5 | 46.5 / 22.4 | 0.00 | 0.00 | 25.0 |
 | T0 Leave + park | Far half (14.5, 133.5, 270 deg) | Leave > Park | 8.00 | 8.0 | 0.00 | 1.00 / 1.00 | 0.4 / 0.5 | 46.5 / 22.4 | 0.00 | 0.00 | 25.0 |
-| T1 Preload tip + park | Audience half (10.5, 20.5, 90 deg) | Score preload: Auto-pick > Park | 8.00 | 8.0 | 0.00 | 1.00 / 1.00 | 4.1 / 4.9 | 33.0 / 8.6 | 0.00 | 0.00 | 24.0 |
+| T1 Preload tip + park | Audience half (10.5, 20.5, 90 deg) | Score preload: Auto-pick > Park | 23.60 | 8.0 | 0.78 | 1.00 / 1.00 | 6.7 / 7.8 | 39.5 / 6.0 | 0.55 | 0.00 | 21.0 |
 | T0 Delay + park | Far half (14.5, 133.5, 270 deg) | Wait 15.0s > Leave > Park | 8.00 | 8.0 | 0.00 | 1.00 / 1.00 | 15.5 / 15.5 | 46.5 / 22.4 | 0.00 | 0.00 | - |
-| T2 Tip + garden + park | Audience half (10.5, 20.5, 90 deg) | Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Park | 8.00 | 8.0 | 0.00 | 1.00 / 1.00 | 3.4 / 4.0 | 33.0 / 8.6 | 0.00 | 0.00 | 24.5 |
-| T3 Tip + garden + LZ | Audience half (10.5, 20.5, 90 deg) | Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Collect: LZ no-show preloads > Tip hive: Auto-pick > Park | 8.00 | 8.0 | 0.00 | 1.00 / 1.00 | 3.4 / 4.1 | 33.0 / 8.6 | 0.00 | 0.00 | 24.5 |
-| T1 Delay + tip + park | Audience half (10.5, 20.5, 90 deg) | Wait 8.0s > Score preload: Auto-pick > Park | 8.00 | 8.0 | 0.00 | 1.00 / 1.00 | 12.1 / 12.9 | 33.0 / 8.6 | 0.00 | 0.00 | - |
+| T2 Tip + garden + park | Audience half (10.5, 20.5, 90 deg) | Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Park | 22.57 | 3.0 | 0.78 | 1.00 / 1.00 | 14.0 / 16.4 | 30.4 / 8.8 | 1.70 | 0.21 | 15.0 |
+| T3 Tip + garden + LZ | Audience half (10.5, 20.5, 90 deg) | Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Collect: LZ no-show preloads > Tip hive: Auto-pick > Park | 22.57 | 3.0 | 0.78 | 1.00 / 1.00 | 20.1 / 23.5 | 29.1 / 8.6 | 1.72 | 0.21 | 15.0 |
+| T1 Delay + tip + park | Audience half (10.5, 20.5, 90 deg) | Wait 8.0s > Score preload: Auto-pick > Park | 23.60 | 8.0 | 0.78 | 1.00 / 1.00 | 14.7 / 15.9 | 39.5 / 6.0 | 0.55 | 0.00 | - |
 
-## 3. Start search
+## 4. Start search
 
-220 G304-legal red start poses: every 2 in along the legal wall segments, headings 0/90/180/270, each with a Leave target 14 in straight off the wall. Legal means the 18 in cube touches a wall, is fully on our half, clear of the FLOWERS, the LOADING ZONE and the GARDEN POLLEN, and passes the planner's SideGuard rule. Ranked by robust score (expected points minus 2 x near-miss rate, minus 5 if the worst case passes 29 s), ties by margins then worst time. Ranked with the reachable envelope of section 4 (with the default one every start ties at 8).
+220 G304-legal red start poses: every 2 in along the legal wall segments, headings 0/90/180/270, each with a Leave target 14 in straight off the wall. Legal means the 18 in cube touches a wall, is fully on our half, clear of the FLOWERS, the LOADING ZONE and the GARDEN POLLEN, and passes the planner's SideGuard rule. Ranked by robust score (expected points minus 2 x near-miss rate, minus 5 if the worst case passes 29 s), ties by margins then worst time.
 
 | Preset | Side | Rank | Start (red frame) | Exp. pts | Worst time (s) | G402 / keep-out margin (in) |
 |---|---|---|---|---|---|---|
@@ -43,46 +113,32 @@ The simulator runs the real `AutoPlanCompiler` output (watchdog, park reserve, m
 | T0 Leave + park | FAR | 1 | (14.5, 133.5, 270 deg) | 8.00 | 0.5 | 46.5 / 22.4 |
 | T0 Leave + park | FAR | 2 | (16.5, 133.5, 270 deg) | 8.00 | 0.5 | 46.5 / 22.4 |
 | T0 Leave + park | FAR | 3 | (18.5, 133.5, 270 deg) | 8.00 | 0.5 | 44.5 / 20.4 |
-| T1 Preload tip + park | AUDIENCE | 1 | (10.5, 20.5, 90 deg) | 24.00 | 7.5 | 41.5 / 5.1 |
-| T1 Preload tip + park | AUDIENCE | 2 | (10.5, 26.5, 90 deg) | 24.00 | 7.5 | 41.5 / 5.1 |
-| T1 Preload tip + park | AUDIENCE | 3 | (10.5, 22.5, 90 deg) | 24.00 | 7.6 | 41.5 / 5.1 |
-| T1 Preload tip + park | FAR | 1 | (12.5, 133.5, 0 deg) | 24.00 | 12.0 | 31.7 / 5.1 |
-| T1 Preload tip + park | FAR | 2 | (10.5, 86.5, 270 deg) | 23.73 | 12.0 | 30.4 / 5.1 |
-| T1 Preload tip + park | FAR | 3 | (10.5, 133.5, 0 deg) | 23.87 | 12.0 | 31.7 / 5.1 |
-| T2 Tip + garden + park | AUDIENCE | 1 | (10.5, 20.5, 90 deg) | 23.07 | 17.4 | 30.4 / 7.2 |
-| T2 Tip + garden + park | AUDIENCE | 2 | (10.5, 26.5, 90 deg) | 23.07 | 17.4 | 30.4 / 6.3 |
-| T2 Tip + garden + park | AUDIENCE | 3 | (10.5, 22.5, 90 deg) | 23.07 | 17.5 | 30.4 / 7.2 |
-| T2 Tip + garden + park | FAR | 1 | (10.5, 128.5, 90 deg) | 23.07 | 20.2 | 30.4 / 6.2 |
-| T2 Tip + garden + park | FAR | 2 | (28.5, 133.5, 180 deg) | 23.07 | 21.1 | 27.9 / 6.3 |
-| T2 Tip + garden + park | FAR | 3 | (26.5, 133.5, 180 deg) | 23.07 | 21.1 | 28.9 / 7.2 |
-
-## 4. If the shot reaches our half (hypothetical envelope 40.0 to 70.0 in, 50 preferred)
-
-Shot poses found: START_UP (21.5, 23.5), 50 in; START_DOWN (31.5, 129.5), 50 in.
-
-| Preset | Start (red frame) | Steps | Exp. pts | P10 | TIP rate | LEAVE / PARK | Mean / worst time (s) | G402 / keep-out margin (in) | Head start | Down-CELL risk | Max safe delay (s) |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| Leave only | Far half (14.5, 133.5, 270 deg) | Leave | 8.00 | 8.0 | 0.00 | 1.00 / 1.00 | 0.4 / 0.5 | 46.5 / 22.4 | 0.00 | 0.00 | 25.0 |
-| T0 Leave + park | Far half (14.5, 133.5, 270 deg) | Leave > Park | 8.00 | 8.0 | 0.00 | 1.00 / 1.00 | 0.4 / 0.5 | 46.5 / 22.4 | 0.00 | 0.00 | 25.0 |
-| T1 Preload tip + park | Audience half (10.5, 20.5, 90 deg) | Score preload: Auto-pick > Park | 23.60 | 8.0 | 0.78 | 1.00 / 1.00 | 6.5 / 7.5 | 41.5 / 5.1 | 0.55 | 0.00 | 21.0 |
-| T0 Delay + park | Far half (14.5, 133.5, 270 deg) | Wait 15.0s > Leave > Park | 8.00 | 8.0 | 0.00 | 1.00 / 1.00 | 15.5 / 15.5 | 46.5 / 22.4 | 0.00 | 0.00 | - |
-| T2 Tip + garden + park | Audience half (10.5, 20.5, 90 deg) | Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Park | 22.57 | 3.0 | 0.78 | 1.00 / 1.00 | 14.9 / 17.4 | 30.4 / 7.2 | 1.70 | 0.21 | 15.0 |
-| T3 Tip + garden + LZ | Audience half (10.5, 20.5, 90 deg) | Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Collect: LZ no-show preloads > Tip hive: Auto-pick > Park | 22.57 | 3.0 | 0.78 | 1.00 / 1.00 | 22.9 / 26.8 | 27.0 / 7.2 | 1.72 | 0.21 | 15.0 |
-| T1 Delay + tip + park | Audience half (10.5, 20.5, 90 deg) | Wait 8.0s > Score preload: Auto-pick > Park | 23.60 | 8.0 | 0.78 | 1.00 / 1.00 | 14.6 / 15.7 | 41.5 / 5.1 | 0.55 | 0.00 | - |
+| T1 Preload tip + park | AUDIENCE | 1 | (10.5, 20.5, 90 deg) | 24.00 | 7.7 | 39.5 / 6.0 |
+| T1 Preload tip + park | AUDIENCE | 2 | (10.5, 22.5, 90 deg) | 24.00 | 7.7 | 39.5 / 6.0 |
+| T1 Preload tip + park | AUDIENCE | 3 | (10.5, 18.5, 90 deg) | 24.00 | 7.7 | 39.5 / 6.0 |
+| T1 Preload tip + park | FAR | 1 | (30.5, 133.5, 180 deg) | 23.47 | 12.1 | 29.1 / 6.0 |
+| T1 Preload tip + park | FAR | 2 | (32.5, 133.5, 180 deg) | 23.47 | 12.1 | 27.5 / 5.7 |
+| T1 Preload tip + park | FAR | 3 | (32.5, 133.5, 270 deg) | 23.47 | 12.1 | 28.8 / 4.7 |
+| T2 Tip + garden + park | AUDIENCE | 1 | (10.5, 20.5, 90 deg) | 23.07 | 16.4 | 30.4 / 8.8 |
+| T2 Tip + garden + park | AUDIENCE | 2 | (10.5, 22.5, 90 deg) | 23.07 | 16.4 | 30.4 / 8.8 |
+| T2 Tip + garden + park | AUDIENCE | 3 | (10.5, 18.5, 90 deg) | 23.07 | 16.4 | 30.4 / 8.8 |
+| T2 Tip + garden + park | FAR | 1 | (10.5, 128.5, 90 deg) | 23.07 | 19.2 | 30.4 / 7.2 |
+| T2 Tip + garden + park | FAR | 2 | (22.5, 133.5, 0 deg) | 23.07 | 19.5 | 30.4 / 6.6 |
+| T2 Tip + garden + park | FAR | 3 | (24.5, 133.5, 0 deg) | 23.07 | 19.5 | 30.4 / 7.5 |
 
 ### Step orderings (audience start, tuned, 200 runs)
 
 | Steps | Exp. pts | Worst time (s) | Runs with a violation | Near-miss rate | Max controlled | Head start | Notes |
 |---|---|---|---|---|---|---|---|
-| Score preload: Auto-pick > Park | 23.90 | 6.5 | 0 | 0.00 | 4 | 0.52 |  |
-| Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Park | 22.93 | 17.4 | 0 | 0.20 | 4 | 1.71 | launched at a DOWN CELL (tracker believed a TIP that did not happen) |
-| Score preload: Auto-pick > Collect: LZ no-show preloads > Tip hive: Auto-pick > Park | 23.85 | 16.7 | 0 | 0.01 | 4 | 0.56 | launched at a DOWN CELL (tracker believed a TIP that did not happen) |
-| Score preload: Auto-pick > Tip hive: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Park | 23.10 | 24.4 | 0 | 0.16 | 4 | 1.57 | launched at a DOWN CELL (tracker believed a TIP that did not happen) |
-| Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Collect: LZ no-show preloads > Tip hive: Auto-pick > Park | 22.93 | 26.8 | 0 | 0.20 | 4 | 1.75 | launched at a DOWN CELL (tracker believed a TIP that did not happen) |
-| Score preload: Auto-pick > Collect: Spill, 1st tip > Tip hive: Auto-pick > Park | 23.90 | 18.4 | 2 | 0.28 | 6 | 1.51 | G407: controlled 6 for over 1.0 s; G407: controlled 5 at once; G407: controlled 6 at once |
-| Score preload: Auto-pick > Collect: Spill, 1st tip > Tip hive: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Park | 23.48 | 27.6 | 2 | 0.36 | 6 | 2.16 | G407: controlled 6 for over 1.0 s; G407: controlled 5 at once; G407: controlled 6 at once |
-| Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Collect: Spill, 1st tip > Tip hive: Auto-pick > Park | 22.93 | 27.6 | 1 | 0.25 | 6 | 2.29 | G407: controlled 6 for over 1.0 s; G407: controlled 5 at once; G407: controlled 6 at once |
-| Score preload: Auto-pick > Wait 1.0s > Collect: Spill, 1st tip > Tip hive: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Park | 23.53 | 27.8 | 2 | 0.20 | 6 | 1.95 | G407: controlled 6 for over 1.0 s; G407: controlled 5 at once; G407: controlled 6 at once |
+| Score preload: Auto-pick > Park | 23.90 | 6.7 | 0 | 0.00 | 4 | 0.52 |  |
+| Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Park | 22.93 | 16.4 | 0 | 0.20 | 4 | 1.71 | launched at a DOWN CELL (tracker believed a TIP that did not happen) |
+| Score preload: Auto-pick > Collect: LZ no-show preloads > Tip hive: Auto-pick > Park | 23.85 | 14.3 | 0 | 0.01 | 4 | 0.56 | launched at a DOWN CELL (tracker believed a TIP that did not happen) |
+| Score preload: Auto-pick > Tip hive: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Park | 22.93 | 23.8 | 0 | 0.20 | 4 | 1.71 | launched at a DOWN CELL (tracker believed a TIP that did not happen) |
+| Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Collect: LZ no-show preloads > Tip hive: Auto-pick > Park | 22.93 | 23.5 | 0 | 0.20 | 4 | 1.75 | launched at a DOWN CELL (tracker believed a TIP that did not happen) |
+| Score preload: Auto-pick > Collect: Spill, 1st tip > Tip hive: Auto-pick > Park | 23.90 | 17.3 | 2 | 0.29 | 6 | 1.51 | G407: controlled 6 for over 1.0 s; G407: controlled 5 at once; G407: controlled 6 at once |
+| Score preload: Auto-pick > Collect: Spill, 1st tip > Tip hive: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Park | 23.35 | 27.3 | 2 | 0.40 | 6 | 2.24 | G407: controlled 6 for over 1.0 s; G407: controlled 5 at once; G407: controlled 6 at once |
+| Score preload: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Collect: Spill, 1st tip > Tip hive: Auto-pick > Park | 22.93 | 26.6 | 2 | 0.28 | 6 | 2.41 | G407: controlled 6 for over 1.0 s; G407: controlled 5 at once; G407: controlled 6 at once |
+| Score preload: Auto-pick > Wait 1.0s > Collect: Spill, 1st tip > Tip hive: Auto-pick > Collect: Garden > Tip hive: Auto-pick > Park | 23.48 | 27.9 | 2 | 0.21 | 6 | 2.09 | G407: controlled 6 for over 1.0 s; G407: controlled 5 at once; G407: controlled 6 at once |
 
 Reading: one AUTO TIP is the ceiling. A second TIP needs about 8 POLLEN in an empty CELL and one cycle carries 4, so T2/T3 buy a TELEOP head start (POLLEN already in the up CELL), not AUTO points. Every spill sweep breaks G407: the intake cannot swallow NECTAR (3.6 in) and pushes it while holding POLLEN. T3 therefore sweeps the LOADING ZONE (a no-show partner's preloads) instead.
 
@@ -114,7 +170,7 @@ The tracker counts shots fired, not made. Firing all 4 preloads (the default now
 | Turn rate | 180.0 deg/s, heading linear in path progress | Pedro linear interpolation |
 | Untuned cap | path speed x 0.5 | `Constants.untunedMaxPathSpeed` |
 | Spin-up / aim settle / gate / shot interval | 1.0 / 0.25 / 0.15 / 0.4 s | Shooter, Feeder tunables |
-| Make rate | 0.85 per POLLEN, inside the envelope; 0 outside | estimate |
+| Make rate | 0.85 per POLLEN x shot quality (0 outside the envelope, 0.5 at the robust margin, 1 at twice it) | estimate, `ShotModel.quality` |
 | TIP threshold, first CELL | 3 (85%), 4 (12%), 5 (3%) POLLEN | GAME.md 2.2 |
 | TIP threshold, empty CELL | 8 (70%), 9 (20%), 10 (10%) | GAME.md 2.2 |
 | TIP time / late-shot disruption | 1.5 s / 0.1 | GAME.md 2.1 note |
@@ -132,7 +188,7 @@ The tracker counts shots fired, not made. Firing all 4 preloads (the default now
 - G407: held plus pushed elements at most 4 (more than 1 s at 5, or 6 at any moment, is a violation).
 - G409: a spilled element landing on the robot (near-miss).
 - 30 s: the compiled plan must be finished.
-- Shot envelope: a launch outside it is a violation and cannot score.
+- Shot envelope (`ShotModel`): a launch outside it is a violation and cannot score.
 - Scoring at 30 s: LEAVE if the real body is 0.5 in off every wall; PARK if it overlaps the LOADING ZONE by 0.5 in. TIPs that start by 30 s and finish in the transition count.
 
 Fixes made because the simulator found them:
@@ -145,4 +201,5 @@ Fixes made because the simulator found them:
 
 Open risks (not modeled away):
 - With the Limelight up, the AUTO HiveTracker takes tag votes: a TIP seen flips it, still UP 1.2 s after the last shot re-targets the same CELL, and a count never flips it while vision is looking. Without vision (and in the simulator, which has none) it still flips on shots counted, so a failed first TIP then means a later TipHive launches at a CELL that is still down (G417 risk).
+- The shot model is geometry plus guesses (slip, restitution, no spin, no drag). Its rpm numbers are a seed; measured points from the Shot Table Tuner replace them.
 - Real body is 20.5 in long as modeled, over the 18 in start cube (CAD open question 1).

@@ -214,35 +214,33 @@ class AutoPlannerTest {
     }
 
     @Test
-    fun noShotPoseExistsOnOurHalfWithTheDefaultEnvelope() {
-        // The shooter model's 80 in minimum is farther than any safe pose on our half gets from
-        // either of our CELLS on the side it faces (about 64 in): AUTO cannot launch.
+    fun theDefaultModelPutsAShotPoseOnOurHalfForBothCells() {
+        // A ball may enter the up CELL still rising, so the envelope starts well inside the 64 in
+        // our half can reach (the old descent rule started at 74 in and found nothing).
         for (a in Alliance.values()) {
             for (r in CellRole.values()) {
-                assertNull("$a $r", AutoTargets.shoot(a, r))
-                assertTrue(ShotEnvelope.farthestSafeDistance(a, r) < AutoPaths.shotDistanceMinIn)
+                val pose = AutoTargets.shoot(a, r)
+                assertNotNull("$a $r", pose)
+                val d = ShotEnvelope.distanceIn(pose!!.x, pose.y, FieldMap.cellOpening(a, r))
+                assertEquals("$a $r", AutoPaths.shotDistanceIn, d, 3.0)
             }
         }
     }
 
     @Test
-    fun shotPoseIsFoundWhenTheEnvelopeAllowsIt() {
-        val saved = Triple(AutoPaths.shotDistanceIn, AutoPaths.shotDistanceMinIn, AutoPaths.shotDistanceMaxIn)
+    fun shotPoseFollowsTheWantedDistance() {
+        val saved = AutoPaths.shotDistanceIn
         try {
-            AutoPaths.shotDistanceIn = 40.0
-            AutoPaths.shotDistanceMinIn = 30.0
-            AutoPaths.shotDistanceMaxIn = 60.0
+            AutoPaths.shotDistanceIn = 44.0
             for (a in Alliance.values()) {
                 val pose = AutoTargets.shoot(a, CellRole.START_UP)
                 assertNotNull("$a", pose)
                 val d = ShotEnvelope.distanceIn(pose!!.x, pose.y, FieldMap.cellOpening(a, CellRole.START_UP))
-                assertEquals(40.0, d, 2.0)
+                assertEquals(44.0, d, 2.0)
                 assertNull(AutoPlanner(a).poseProblem(pose))
             }
         } finally {
-            AutoPaths.shotDistanceIn = saved.first
-            AutoPaths.shotDistanceMinIn = saved.second
-            AutoPaths.shotDistanceMaxIn = saved.third
+            AutoPaths.shotDistanceIn = saved
         }
     }
 

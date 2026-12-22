@@ -1,7 +1,10 @@
 package org.firstinspires.ftc.teamcode.field
 
+import org.firstinspires.ftc.teamcode.control.ShotEnvelope
+import org.firstinspires.ftc.teamcode.control.ShotModel
 import org.firstinspires.ftc.teamcode.core.Field
 import org.firstinspires.ftc.teamcode.subsystem.TurretConfig
+import kotlin.math.acos
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -27,9 +30,11 @@ class AimSolver @JvmOverloads constructor(@JvmField val config: Config = Config(
          */
         val softMinDeg: Double get() = TurretConfig.minDeg
         val softMaxDeg: Double get() = TurretConfig.maxDeg
-        /** Shot envelope, pivot to opening, horizontal. Placeholder until the shot table is tuned. */
-        @JvmField var minRangeIn = 18.0
-        @JvmField var maxRangeIn = 120.0
+        /**
+         * Range check: the shot model's envelope (robust rpm window at this distance and approach
+         * angle, pivot to opening, horizontal). The shared `shot.*` model unless a test swaps it.
+         */
+        @JvmField var model: ShotModel = ShotEnvelope.model
         /** Max angle between the shot's horizontal direction and the opening's outward normal. */
         @JvmField var maxApproachDeg = 65.0
         /** Pose plausibility: robot center may be at most this far outside the inner walls. */
@@ -108,13 +113,15 @@ class AimSolver @JvmOverloads constructor(@JvmField val config: Config = Config(
         val toPivotX = px - target.center.x
         val toPivotY = py - target.center.y
         val toPivotLen = hypot(toPivotX, toPivotY)
+        var approachDeg = Double.NaN
         out.onOpeningSide = if (nh < 1e-9 || toPivotLen < 1e-9) {
             false
         } else {
             val cosApproach = (toPivotX * nx + toPivotY * ny) / (nh * toPivotLen)
+            approachDeg = Math.toDegrees(acos(cosApproach.coerceIn(-1.0, 1.0)))
             cosApproach > 0.0 && cosApproach >= cos(Math.toRadians(c.maxApproachDeg))
         }
-        out.inRange = dist >= c.minRangeIn && dist <= c.maxRangeIn
+        out.inRange = out.onOpeningSide && c.model.isLegal(dist, approachDeg)
         out.withinTurretLimits = reachable(out.turretDeg)
         out.status = when {
             !out.onOpeningSide -> Status.WRONG_SIDE

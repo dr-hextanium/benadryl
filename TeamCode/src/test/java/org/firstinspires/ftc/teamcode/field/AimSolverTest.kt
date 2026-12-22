@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.field
 
+import org.firstinspires.ftc.teamcode.control.ShotModel
 import org.firstinspires.ftc.teamcode.core.Alliance
 import org.firstinspires.ftc.teamcode.subsystem.TurretConfig
 import org.junit.Assert.assertEquals
@@ -17,13 +18,13 @@ class AimSolverTest {
 
     @Test
     fun straightAheadFromAudienceSide() {
-        val s = solver.solve(59.26, 20.0, PI / 2, redUp, out)
+        val s = solver.solve(59.26, 10.0, PI / 2, redUp, out)
         assertSame(out, s)
         assertEquals(AimSolver.Status.OK, s.status)
         assertTrue(s.valid)
         assertEquals(PI / 2, s.fieldRad, 1e-9)
         assertEquals(0.0, s.turretDeg, 1e-9)
-        assertEquals(56.2 - 20.6, s.distanceIn, 1e-9) // measured from the pivot, 0.6 in forward
+        assertEquals(56.2 - 10.6, s.distanceIn, 1e-9) // measured from the pivot, 0.6 in forward
     }
 
     @Test
@@ -85,8 +86,9 @@ class AimSolverTest {
     @Test
     fun rangeEnvelope() {
         assertEquals(AimSolver.Status.OUT_OF_RANGE, solver.solve(59.26, 45.0, PI / 2, redUp, out).status)
-        val far = AimSolver(AimSolver.Config().apply { maxRangeIn = 30.0 })
-        assertEquals(AimSolver.Status.OUT_OF_RANGE, far.solve(59.26, 20.0, PI / 2, redUp, out).status)
+        // A wheel too slow to reach the CELL: no distance is in range.
+        val slow = AimSolver(AimSolver.Config().apply { model = ShotModel().apply { slipEfficiency = 0.3 } })
+        assertEquals(AimSolver.Status.OUT_OF_RANGE, slow.solve(59.26, 10.0, PI / 2, redUp, out).status)
         assertFalse(out.inRange)
     }
 
@@ -108,8 +110,8 @@ class AimSolverTest {
 
     @Test
     fun blueIsTheRotationOfRed() {
-        val red = solver.solve(FieldPose(40.0, 25.0, 1.0), redUp)
-        val bluePose = FieldMap.forAlliance(Alliance.BLUE, FieldPose(40.0, 25.0, 1.0))
+        val red = solver.solve(FieldPose(40.0, 15.0, 1.0), redUp)
+        val bluePose = FieldMap.forAlliance(Alliance.BLUE, FieldPose(40.0, 15.0, 1.0))
         val blue = solver.solve(bluePose, FieldMap.cellOpening(Alliance.BLUE, CellRole.START_UP))
         assertTrue(red.valid && blue.valid)
         assertEquals(red.turretDeg, blue.turretDeg, 1e-6)

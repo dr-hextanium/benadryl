@@ -22,9 +22,28 @@ import java.io.File
  * Skipped otherwise (it runs tens of thousands of simulated autos).
  */
 class AutoSimReport {
-    private val reach = Triple(50.0, 40.0, 70.0)
-
+    private fun f0(v: Double) = if (v.isFinite()) "%.0f".format(v) else "-"
     private fun f1(v: Double) = "%.1f".format(v)
+
+    /** Legal distance intervals at [approachDeg] (1 in steps), e.g. "36-64, 75-134"; "none". */
+    private fun legalIntervals(m: org.firstinspires.ftc.teamcode.control.ShotModel, approachDeg: Double): String {
+        val parts = ArrayList<String>()
+        var start = Double.NaN
+        var last = Double.NaN
+        var d = 20.0
+        while (d <= 175.0) {
+            if (m.isLegal(d, approachDeg)) {
+                if (start.isNaN()) start = d
+                last = d
+            } else if (!start.isNaN()) {
+                parts += "%.0f-%.0f".format(start, last)
+                start = Double.NaN
+            }
+            d += 1.0
+        }
+        if (!start.isNaN()) parts += "%.0f-%.0f".format(start, last)
+        return if (parts.isEmpty()) "none" else parts.joinToString(", ")
+    }
     private fun f2(v: Double) = "%.2f".format(v)
     private fun stepsText(steps: List<AutoStep>) = steps.joinToString(" > ") { it.label }
     private fun params(p: Preset) = if (p.needsTuning) SimParams.TUNED else SimParams.UNTUNED
@@ -54,89 +73,142 @@ class AutoSimReport {
             return sb.toString()
         }
 
-        fun startRows(): Pair<String, Int> {
+        fun startRows(): Triple<String, Int, List<String>> {
             val cands = AutoOptimizer.startCandidates()
             val sb = StringBuilder()
+            val best = ArrayList<String>()
             sb.append("| Preset | Side | Rank | Start (red frame) | Exp. pts | Worst time (s) | G402 / keep-out margin (in) |\n|---|---|---|---|---|---|---|\n")
             for (p in listOf(Preset.LEAVE_PARK, Preset.PRELOAD_TIP_PARK, Preset.GARDEN_TIP_PARK)) {
+                var top: Ranked? = null
                 for (side in FieldSide.values()) {
                     val r = AutoOptimizer.rankStarts(p, Presets.stepsFor(p), cands.filter { it.side == side }, params(p), fts, quickRuns = 16, keep = 4, fullRuns = 150)
                     r.take(3).forEachIndexed { i, x ->
                         sb.append("| ${p.label} | $side | ${i + 1} | ${x.candidate.describe()} | ${f2(x.stats.meanPoints)} | ${f1(x.stats.worstFinish)} | ${f1(x.stats.minG402)} / ${f1(x.stats.minKeepOut)} |\n")
                     }
+                    val first = r.firstOrNull()
+                    if (first != null && (top == null || AutoOptimizer.order.compare(first, top) < 0)) top = first
                 }
+                if (top != null) best += "${p.label}: ${top.candidate.side} half, **${top.candidate.describe()}**, ${f2(top.stats.meanPoints)} expected points, worst ${f1(top.stats.worstFinish)} s."
             }
-            return sb.toString() to cands.size
+            return Triple(sb.toString(), cands.size, best)
         }
 
-        // ---- default envelope ----
-        val farUp = ShotEnvelope.farthestSafeDistance(Alliance.RED, CellRole.START_UP)
-        val farDown = ShotEnvelope.farthestSafeDistance(Alliance.RED, CellRole.START_DOWN)
-        val defaultRows = presetRows()
+        val m = org.firstinspires.ftc.teamcode.control.ShotEnvelope.model
+        val upPts = ShotEnvelope.safeFacingPoints(Alliance.RED, CellRole.START_UP, 1.0)
+        val downPts = ShotEnvelope.safeFacingPoints(Alliance.RED, CellRole.START_DOWN, 1.0)
+        val farUp = upPts.maxOf { it[0] }
+        val farDown = downPts.maxOf { it[0] }
+        val reachUp = ShotEnvelope.reachableEnvelope(upPts)
+        val reachDown = ShotEnvelope.reachableEnvelope(downPts)
 
-        // ---- reachable envelope (hypothetical) ----
-        var reachRows = ""
-        var startTable = ""
-        var candCount = 0
+        // ---- shot model tables ----
+        val envRows = StringBuilder()
+        val slips = doubleArrayOf(0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65, 0.70, 0.75)
+        val angles = doubleArrayOf(55.0, 56.0, 57.0, 58.0, 59.0, 60.0, 61.0)
+        envRows.append("| Slip \\ launch | " + angles.joinToString(" | ") { "%.0f deg".format(it) } + " |\n")
+        envRows.append("|---|" + angles.joinToString("") { "---|" } + "\n")
+        val reachRowsTable = StringBuilder(envRows.toString())
+        AutoSimCiTest.withModel({}) {
+            for (sl in slips) {
+                val a1 = StringBuilder("| ${f2(sl)} |")
+                val a2 = StringBuilder("| ${f2(sl)} |")
+                for (a in angles) {
+                    m.slipEfficiency = sl
+                    m.launchAngleDeg = a
+                    a1.append(" ${legalIntervals(m, 0.0)} |")
+                    val r = ShotEnvelope.reachableEnvelope(upPts)
+                    a2.append(if (r[0].isNaN()) " none |" else " ${f0(r[0])}-${f0(r[1])} |")
+                }
+                envRows.append(a1).append("\n")
+                reachRowsTable.append(a2).append("\n")
+            }
+        }
+        val windowRows = StringBuilder("| Distance (in) | Window straight on (rpm) | Center | Width | Width 45 deg off-axis |\n|---|---|---|---|---|\n")
+        var dd = 35.0
+        while (dd <= 150.0) {
+            val lo = m.windowLowRpm(dd)
+            val hi = m.windowHighRpm(dd)
+            windowRows.append("| ${f0(dd)} | ${if (lo.isFinite() && hi > lo) "${f0(lo)}-${f0(hi)}" else "none"} | ${f0(m.flywheelRpm(dd))} | ${f0(m.windowWidthRpm(dd))} | ${f0(m.windowWidthRpm(dd, 45.0))} |\n")
+            dd += if (dd < 70.0) 5.0 else 10.0
+        }
+        val eRows = StringBuilder("| Wall restitution | Straight-on envelope (in) | Reachable from our half (in) | Window at 50 in (rpm) |\n|---|---|---|---|\n")
+        AutoSimCiTest.withModel({}) {
+            for (e in doubleArrayOf(0.0, 0.3, 0.5, 0.7, 0.9)) {
+                m.wallRestitution = e
+                val r = ShotEnvelope.reachableEnvelope(upPts)
+                eRows.append("| ${f1(e)} | ${legalIntervals(m, 0.0)} | ${if (r[0].isNaN()) "none" else "${f0(r[0])}-${f0(r[1])}"} | ${f0(m.windowWidthRpm(50.0))} |\n")
+            }
+        }
+
+        val defaultRows = presetRows()
+        val (startTable, candCount, bestStarts) = startRows()
+        val shotPoses = CellRole.values().joinToString("; ") { r ->
+            val pose = AutoTargets.shoot(Alliance.RED, r)
+            if (pose == null) "$r none" else {
+                val cell = org.firstinspires.ftc.teamcode.field.FieldMap.cellOpening(Alliance.RED, r)
+                "$r (%.1f, %.1f), %.0f in, %.0f deg off-axis, %.0f rpm window".format(
+                    pose.x, pose.y, ShotEnvelope.distanceIn(pose.x, pose.y, cell), ShotEnvelope.approachDeg(pose.x, pose.y, cell),
+                    m.windowWidthRpm(ShotEnvelope.distanceIn(pose.x, pose.y, cell), ShotEnvelope.approachDeg(pose.x, pose.y, cell)),
+                )
+            }
+        }
+
         val orderRows = StringBuilder()
         val ftsRows = StringBuilder()
-        var shotPoses = ""
-        AutoSimCiTest.withEnvelope(reach.first, reach.second, reach.third) {
-            shotPoses = CellRole.values().joinToString("; ") { r ->
-                val p = AutoTargets.shoot(Alliance.RED, r)!!
-                "$r (%.1f, %.1f), %.0f in".format(p.x, p.y, ShotEnvelope.distanceIn(p.x, p.y, org.firstinspires.ftc.teamcode.field.FieldMap.cellOpening(Alliance.RED, r)))
-            }
-            reachRows = presetRows()
-            val (t, n) = startRows()
-            startTable = t
-            candCount = n
-            val P = AutoStep.ScorePreload(HiveTarget.AUTO)
-            val T = AutoStep.TipHive(HiveTarget.AUTO)
-            val G = AutoStep.Collect(PickupSpot.GARDEN)
-            val S = AutoStep.Collect(PickupSpot.SPILL_FIRST_TIP)
-            val L = AutoStep.Collect(PickupSpot.LOADING_ZONE)
-            val K = AutoStep.Park
-            val orders = listOf(
-                listOf(P, K), listOf(P, G, T, K), listOf(P, L, T, K), listOf(P, T, G, T, K), listOf(P, G, T, L, T, K),
-                listOf(P, S, T, K), listOf(P, S, T, G, T, K), listOf(P, G, T, S, T, K), listOf(P, Wait1, S, T, G, T, K),
-            )
-            val c = StartCandidate("aud", AutoTargets.start(Alliance.RED, StartPosition.NEAR_WALL_AUDIENCE), AutoTargets.leave(Alliance.RED, StartPosition.NEAR_WALL_AUDIENCE))
-            orderRows.append("| Steps | Exp. pts | Worst time (s) | Runs with a violation | Near-miss rate | Max controlled | Head start | Notes |\n|---|---|---|---|---|---|---|---|\n")
-            for (o in orders) {
-                val st = SimEval.evaluate(Alliance.RED, AutoOptimizer.config(Preset.CUSTOM, o, FieldSide.AUDIENCE), c.scenario(Alliance.RED), SimParams.TUNED, 200, fts)
-                orderRows.append("| ${stepsText(o)} | ${f2(st.meanPoints)} | ${f1(st.worstFinish)} | ${st.violationRuns} | ${f2(st.nearRate)} | ${st.maxControlled} | ${f2(st.meanHeadStart)} | ${(st.firstViolations.take(1) + st.nearKinds.take(2)).joinToString("; ")} |\n")
-            }
-            ftsRows.append("| First-TIP shots | TIP rate | Exp. pts (T1) | Down-CELL launches in T2 |\n|---|---|---|---|\n")
-            for (n in listOf(3, 4)) {
-                val t1 = SimEval.evaluate(Alliance.RED, AutoOptimizer.config(Preset.PRELOAD_TIP_PARK, Presets.preloadTipPark(), FieldSide.AUDIENCE), c.scenario(Alliance.RED), SimParams.UNTUNED, runs, n)
-                val t2 = SimEval.evaluate(Alliance.RED, AutoOptimizer.config(Preset.GARDEN_TIP_PARK, Presets.gardenTipPark(), FieldSide.AUDIENCE), c.scenario(Alliance.RED), SimParams.TUNED, runs, n)
-                ftsRows.append("| $n | ${f2(t1.tipRate)} | ${f2(t1.meanPoints)} | ${f2(t2.downCellRate)} |\n")
-            }
+        val P = AutoStep.ScorePreload(HiveTarget.AUTO)
+        val T = AutoStep.TipHive(HiveTarget.AUTO)
+        val G = AutoStep.Collect(PickupSpot.GARDEN)
+        val S = AutoStep.Collect(PickupSpot.SPILL_FIRST_TIP)
+        val L = AutoStep.Collect(PickupSpot.LOADING_ZONE)
+        val K = AutoStep.Park
+        val orders = listOf(
+            listOf(P, K), listOf(P, G, T, K), listOf(P, L, T, K), listOf(P, T, G, T, K), listOf(P, G, T, L, T, K),
+            listOf(P, S, T, K), listOf(P, S, T, G, T, K), listOf(P, G, T, S, T, K), listOf(P, Wait1, S, T, G, T, K),
+        )
+        val c = StartCandidate("aud", AutoTargets.start(Alliance.RED, StartPosition.NEAR_WALL_AUDIENCE), AutoTargets.leave(Alliance.RED, StartPosition.NEAR_WALL_AUDIENCE))
+        orderRows.append("| Steps | Exp. pts | Worst time (s) | Runs with a violation | Near-miss rate | Max controlled | Head start | Notes |\n|---|---|---|---|---|---|---|---|\n")
+        for (o in orders) {
+            val st = SimEval.evaluate(Alliance.RED, AutoOptimizer.config(Preset.CUSTOM, o, FieldSide.AUDIENCE), c.scenario(Alliance.RED), SimParams.TUNED, 200, fts)
+            orderRows.append("| ${stepsText(o)} | ${f2(st.meanPoints)} | ${f1(st.worstFinish)} | ${st.violationRuns} | ${f2(st.nearRate)} | ${st.maxControlled} | ${f2(st.meanHeadStart)} | ${(st.firstViolations.take(1) + st.nearKinds.take(2)).joinToString("; ")} |\n")
+        }
+        ftsRows.append("| First-TIP shots | TIP rate | Exp. pts (T1) | Down-CELL launches in T2 |\n|---|---|---|---|\n")
+        for (n in listOf(3, 4)) {
+            val t1 = SimEval.evaluate(Alliance.RED, AutoOptimizer.config(Preset.PRELOAD_TIP_PARK, Presets.preloadTipPark(), FieldSide.AUDIENCE), c.scenario(Alliance.RED), SimParams.UNTUNED, runs, n)
+            val t2 = SimEval.evaluate(Alliance.RED, AutoOptimizer.config(Preset.GARDEN_TIP_PARK, Presets.gardenTipPark(), FieldSide.AUDIENCE), c.scenario(Alliance.RED), SimParams.TUNED, runs, n)
+            ftsRows.append("| $n | ${f2(t1.tipRate)} | ${f2(t1.meanPoints)} | ${f2(t2.downCellRate)} |\n")
         }
 
         val p = SimParams.TUNED
         md.append(HEADER.trimIndent()).append("\n\n")
         md.append("## 1. Verdict\n\n")
         md.append(
-            "- **No AUTO TIP is possible with the current shooter model.** It scores only from ${f1(AutoPaths.shotDistanceMinIn)} to ${f1(AutoPaths.shotDistanceMaxIn)} in (horizontal, opening center) on the side the opening faces. " +
-                "The farthest any safe pose on our half gets is ${f1(farUp)} in from our START_UP CELL and ${f1(farDown)} in from START_DOWN (our corner). " +
-                "So `ShotEnvelope.bestPose` finds nothing, shooting steps abort without launching, and every preset scores LEAVE + PARK = 8 at best. " +
-                "Fix on the shooter side: a hood or a lower launch angle that scores at 40 to 70 in. Section 4 shows what the presets are worth then.\n",
+            "- **AUTO can TIP from our half.** The shot model (`control.ShotModel`, section 2) lets a ball enter the up CELL while still rising, as long as it crosses the tilted opening moving inward, clear of the lip, and stays in the CELL. " +
+                "With the CAD launch (58 deg, slip 0.5) a safe pose on our half scores into START_UP from ${f1(reachUp[0])} to ${f1(reachUp[1])} in and into START_DOWN from ${f1(reachDown[0])} to ${f1(reachDown[1])} in (farthest safe facing pose: ${f1(farUp)} / ${f1(farDown)} in). " +
+                "`auto.shotDistanceIn` = ${f1(AutoPaths.shotDistanceIn)} in, the middle of that reachable band. Shot poses: $shotPoses.\n",
         )
-        md.append("- Every preset is legal (no violation) on both alliances under timing noise of +/-20%, for both envelopes (`AutoSimCiTest`).\n")
-        md.append("- Optimal starts (red frame; blue is the 180 deg rotation, so red's audience half is blue's far half):\n")
-        md.append("  - T0 and the T0 delay presets: far half, **(14.5, 133.5) heading 270**, on the far wall between the red corner and FLOWER F1, right above the LOADING ZONE. LEAVE + PARK takes about 1 s of driving.\n")
-        md.append("  - T1 to T3: audience half, **(10.5, 20.5) heading 90**, on the side wall below FLOWER F3 and clear of the GARDEN. Best start for every shooting tier once a shot is reachable (section 3).\n")
-        md.append("- SWARM RP (alliance LEAVE + PARK >= 16): we give at most 8 in AUTO plus 5 for TELEOP PARK = 13, so the partner must supply at least 3 (its LEAVE).\n\n")
-        md.append("## 2. Presets, default shooter envelope (${f1(AutoPaths.shotDistanceMinIn)} to ${f1(AutoPaths.shotDistanceMaxIn)} in)\n\n")
-        md.append("$runs Monte Carlo runs each, red (blue is identical by rotation; asserted in CI). T0/T1 on the untuned drive profile (path speed capped at 0.5 until `pedro.foresightTuned`), T2/T3 tuned. Worst time is the slowest of all runs and the all-+20% corner. Max safe delay: longest start delay that keeps the points, no violation and a worst case of at most 29 s.\n\n")
+        md.append("- The old rule (ball must arrive descending 20 to 45 deg, so 74 to 150 in) was a heuristic. It put every shot past the 64 in our half can reach and made every preset worth LEAVE + PARK = 8.\n")
+        md.append("- Every preset is legal (no violation) on both alliances under timing noise of +/-20%, with the default model and with no envelope at all (`AutoSimCiTest`).\n")
+        md.append("- Optimal starts (red frame; blue is the 180 deg rotation, so red's audience half is blue's far half), from section 4:\n")
+        for (line in bestStarts) md.append("  - $line\n")
+        md.append("- SWARM RP (alliance LEAVE + PARK >= 16): we give at most 8 in AUTO plus 5 for TELEOP PARK = 13, so the partner must supply at least 3 (its LEAVE).\n")
+        md.append("- Everything hangs on slip (section 2): at 0.35 the wheel cannot reach the CELL at all; from 0.40 up our half always has a band, but past it (TELEOP range) the straight-on envelope depends strongly on slip and launch angle. Measure both first (Shot Table Tuner).\n\n")
+
+        md.append("## 2. Shot model\n\n")
+        md.append("Point-mass ball (radius ${f1(m.ballRadiusIn)} in, drag ${if (m.dragPerIn > 0.0) m.dragPerIn.toString() else "off"}), launched at `shot.launchAngleDeg` from ${f1(m.exitHeightIn)} in. It scores when it (1) stays ${f1(m.ballRadiusIn + m.edgeMarginIn)} in clear of every opening edge until it is through, (2) crosses the opening plane (${f0(m.openingWidthIn)} x ${f0(m.openingHeightIn)} in, tilted ${f0(m.openingTiltDeg)} deg, bottom edge ${f1(m.openingBottomIn)} in) inside the opening shrunk by that clearance, moving inward (velocity . outward normal < 0), and (3) stays in the ${f0(m.cellDepthIn)} in deep box: wall bounces keep ${f1(m.wallRestitution)} of the into-wall speed, and the ball must reach the CELL floor before its center comes back out. ")
+        md.append("A distance is in the envelope when its rpm window (capped at ${f0(m.maxRpm)}) is at least `shot.minWindowRpm` = ${f0(m.minWindowRpm)} rpm wide (twice the 80 rpm ready tolerance). The shooter's rpm for a distance is the window center.\n\n")
+        md.append("### Default model (58 deg, slip 0.5)\n\n").append(windowRows).append("\n")
+        md.append("Straight on, the window is widest at 40 to 60 in (300 to 440 rpm) and about 160 rpm from 65 in out: past about 65 in a fast ball hits the back wall hard enough to bounce back out. Off-axis shots see a deeper box and keep wider windows.\n\n")
+        md.append("### Straight-on envelope (in) by slip efficiency and launch angle\n\n").append(envRows).append("\n")
+        md.append("### Reachable from our half (START_UP, any facing safe pose, in)\n\n").append(reachRowsTable).append("\n")
+        md.append("### Wall restitution (58 deg, slip 0.5)\n\n").append(eRows).append("\n")
+        md.append("Reading: slip 0.35 cannot reach the opening under the 3800 rpm cap at any angle. From 0.40 up (0.45 at 55 deg) our half always has a band, from 32 to 55 in out to the 63 in our half reaches. Higher slip lowers the rpm, so the same ball-speed window spans fewer rpm and the robust band narrows. Bouncier walls (restitution 0.7 and up) let fast shots bounce back out and shrink the window. Tune slip and launch angle with the Shot Table Tuner before trusting any number here.\n\n")
+
+        md.append("## 3. Presets\n\n")
+        md.append("$runs Monte Carlo runs each, red (blue is identical by rotation; asserted in CI). T0/T1 on the untuned drive profile (path speed capped at 0.5 until `pedro.foresightTuned`), T2/T3 tuned. Worst time is the slowest of all runs and the all-+20% corner. Max safe delay: longest start delay that keeps the points, no violation and a worst case of at most 29 s. The make rate per POLLEN is the base rate times the shot quality at the launch pose (0 outside the envelope, 0.5 at the robust margin, 1 at twice it).\n\n")
         md.append(defaultRows).append("\n")
-        md.append("## 3. Start search\n\n")
-        md.append("$candCount G304-legal red start poses: every 2 in along the legal wall segments, headings 0/90/180/270, each with a Leave target 14 in straight off the wall. Legal means the 18 in cube touches a wall, is fully on our half, clear of the FLOWERS, the LOADING ZONE and the GARDEN POLLEN, and passes the planner's SideGuard rule. Ranked by robust score (expected points minus 2 x near-miss rate, minus 5 if the worst case passes 29 s), ties by margins then worst time. Ranked with the reachable envelope of section 4 (with the default one every start ties at 8).\n\n")
+        md.append("## 4. Start search\n\n")
+        md.append("$candCount G304-legal red start poses: every 2 in along the legal wall segments, headings 0/90/180/270, each with a Leave target 14 in straight off the wall. Legal means the 18 in cube touches a wall, is fully on our half, clear of the FLOWERS, the LOADING ZONE and the GARDEN POLLEN, and passes the planner's SideGuard rule. Ranked by robust score (expected points minus 2 x near-miss rate, minus 5 if the worst case passes 29 s), ties by margins then worst time.\n\n")
         md.append(startTable).append("\n")
-        md.append("## 4. If the shot reaches our half (hypothetical envelope ${f1(reach.second)} to ${f1(reach.third)} in, 50 preferred)\n\n")
-        md.append("Shot poses found: $shotPoses.\n\n")
-        md.append(reachRows).append("\n")
         md.append("### Step orderings (audience start, tuned, 200 runs)\n\n").append(orderRows).append("\n")
         md.append(
             "Reading: one AUTO TIP is the ceiling. A second TIP needs about 8 POLLEN in an empty CELL and one cycle carries 4, so T2/T3 buy a TELEOP head start (POLLEN already in the up CELL), not AUTO points. " +
@@ -150,7 +222,7 @@ class AutoSimReport {
         md.append("| Turn rate | ${f1(p.turnDegPerSec)} deg/s, heading linear in path progress | Pedro linear interpolation |\n")
         md.append("| Untuned cap | path speed x 0.5 | `Constants.untunedMaxPathSpeed` |\n")
         md.append("| Spin-up / aim settle / gate / shot interval | ${p.spinUpSec} / ${p.aimSettleSec} / ${p.gateTravelSec} / ${p.shotIntervalSec} s | Shooter, Feeder tunables |\n")
-        md.append("| Make rate | ${p.makeProb} per POLLEN, inside the envelope; 0 outside | estimate |\n")
+        md.append("| Make rate | ${p.makeProb} per POLLEN x shot quality (0 outside the envelope, 0.5 at the robust margin, 1 at twice it) | estimate, `ShotModel.quality` |\n")
         md.append("| TIP threshold, first CELL | 3 (85%), 4 (12%), 5 (3%) POLLEN | GAME.md 2.2 |\n")
         md.append("| TIP threshold, empty CELL | 8 (70%), 9 (20%), 10 (10%) | GAME.md 2.2 |\n")
         md.append("| TIP time / late-shot disruption | ${p.tipSec} s / ${p.disruptProb} | GAME.md 2.1 note |\n")
@@ -199,7 +271,7 @@ class AutoSimReport {
             - G407: held plus pushed elements at most 4 (more than 1 s at 5, or 6 at any moment, is a violation).
             - G409: a spilled element landing on the robot (near-miss).
             - 30 s: the compiled plan must be finished.
-            - Shot envelope: a launch outside it is a violation and cannot score.
+            - Shot envelope (`ShotModel`): a launch outside it is a violation and cannot score.
             - Scoring at 30 s: LEAVE if the real body is 0.5 in off every wall; PARK if it overlaps the LOADING ZONE by 0.5 in. TIPs that start by 30 s and finish in the transition count.
 
             Fixes made because the simulator found them:
@@ -211,7 +283,8 @@ class AutoSimReport {
             - Plan waits used FTCLib's wall-clock `WaitCommand`; they now use the match clock (`MatchWait`), the same clock as the watchdog.
 
             Open risks (not modeled away):
-            - HiveTracker flips on shots counted, not TIPs seen. When the first TIP fails, a later TipHive launches at a CELL that is still down (G417 risk). Feeding vision to the tracker in AUTO would close this.
+            - With the Limelight up, the AUTO HiveTracker takes tag votes: a TIP seen flips it, still UP 1.2 s after the last shot re-targets the same CELL, and a count never flips it while vision is looking. Without vision (and in the simulator, which has none) it still flips on shots counted, so a failed first TIP then means a later TipHive launches at a CELL that is still down (G417 risk).
+            - The shot model is geometry plus guesses (slip, restitution, no spin, no drag). Its rpm numbers are a seed; measured points from the Shot Table Tuner replace them.
             - Real body is 20.5 in long as modeled, over the 18 in start cube (CAD open question 1).
         """
     }

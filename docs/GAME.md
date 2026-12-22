@@ -150,7 +150,7 @@ State: CELL UP
 
 State: CELL DOWN (the other CELL of each HIVE): opening faces outward and 30 deg BELOW horizontal, center about 38 in high, 21.3 in from the HIVE center line (y about 50.7 audience side, 93.3 far side). **INFERRED** by rotating the up pose 60 deg about the pivot axis. A ROBOT cannot launch into it, and launching at it during a tip may block the tip.
 
-Launch geometry (**INFERRED**): a ball must enter moving against the outward normal. Ball velocity pitched up more than 60 deg cannot enter. A shot at 20 to 45 deg descending from the correct side enters. The opening center is only about 15.8 in from the HIVE center line (y), so a ROBOT shooting from the audience side at y of about 20 to 45 is close to the frame feet (y = 52.5). Minimum shot distance is set by frame feet and the overhang.
+Launch geometry (**INFERRED**): a ball must enter moving against the outward normal. Ball velocity pitched up more than 60 deg cannot enter. A shot at 20 to 45 deg descending from the correct side enters, and so does a ball still rising (pitched under 60 deg) that clears the lower lip: the code checks the whole path against the opening, the lip and the 12 in deep CELL box (`control.ShotModel`, docs/AUTO.md section 2). The opening center is only about 15.8 in from the HIVE center line (y), so a ROBOT shooting from the audience side at y of about 20 to 45 is close to the frame feet (y = 52.5). Minimum shot distance is set by frame feet and the overhang.
 
 ### 3.6 AprilTags (ID 30 to 45)
 

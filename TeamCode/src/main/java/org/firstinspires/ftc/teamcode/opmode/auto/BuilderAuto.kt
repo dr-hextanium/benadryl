@@ -24,6 +24,7 @@ import org.firstinspires.ftc.teamcode.auto.builder.AutoTuning
 import org.firstinspires.ftc.teamcode.auto.builder.Preset
 import org.firstinspires.ftc.teamcode.command.vision.VisionRelocalize
 import org.firstinspires.ftc.teamcode.control.TimeSource
+import org.firstinspires.ftc.teamcode.core.PanelsSwitch
 import org.firstinspires.ftc.teamcode.core.Globals
 import org.firstinspires.ftc.teamcode.core.Robot
 import org.firstinspires.ftc.teamcode.core.RobotFiles
@@ -63,6 +64,7 @@ class BuilderAuto : LinearOpMode() {
 
         // ---- Robot, no motion in INIT (G403) ----
         Robot.init(hardwareMap)
+        PanelsSwitch.enforceForMatch(this)
         val tunables = Tunables.load()
         AutoPaths.hashCode() // register auto.* keys so stored values apply
         AutoTiming.hashCode()
@@ -262,8 +264,7 @@ class BuilderAuto : LinearOpMode() {
         val shoots = state.config.steps.any { it is AutoStep.ScorePreload || it is AutoStep.TipHive }
         if (!shoots || CellRole.values().any { AutoTargets.shoot(state.alliance, it) != null }) return emptyList()
         return listOf(
-            "<font color=\"#FFB000\">No shot pose in the %.0f-%.0f in envelope: shooting steps are skipped</font>"
-                .format(AutoPaths.shotDistanceMinIn, AutoPaths.shotDistanceMaxIn),
+            "<font color=\"#FFB000\">No shot pose on our half is in the shot envelope (shot.*): shooting steps are skipped</font>",
         )
     }
 }

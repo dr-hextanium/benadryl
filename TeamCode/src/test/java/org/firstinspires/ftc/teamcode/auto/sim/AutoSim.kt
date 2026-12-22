@@ -369,7 +369,7 @@ class AutoSim(
                         ShotEnvelope.distanceIn(follower.px, follower.py, FieldMap.cellOpening(alliance, cell)),
                     )
                 }
-                world.launch(now, cell, ShotEnvelope.contains(follower.px, follower.py, FieldMap.cellOpening(alliance, cell)))
+                world.launch(now, cell, ShotEnvelope.quality(follower.px, follower.py, FieldMap.cellOpening(alliance, cell)))
                 nextShot = now + params.shotIntervalSec * noise.shoot
                 shot = true
             }

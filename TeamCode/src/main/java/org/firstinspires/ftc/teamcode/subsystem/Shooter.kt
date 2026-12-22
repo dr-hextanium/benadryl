@@ -36,10 +36,13 @@ object ShooterConfig {
     @JvmField var rampRpmPerSec = 0.0
 
     // Presets (distances; the rpm comes from the shot model, see [presetRpm]) and idle
-    /** NEAR preset distance to the CELL opening (in). About 3150 rpm, 27 deg entry with the CAD model. */
-    @JvmField var nearDistanceIn = 84.0
-    /** FAR preset distance (in). About 3600 rpm, 42 deg entry with the CAD model. */
-    @JvmField var farDistanceIn = 130.0
+    /**
+     * NEAR preset distance to the CELL opening (in): the widest rpm window on our half, about
+     * 3020 rpm (354 rpm window) straight on with the default shot model.
+     */
+    @JvmField var nearDistanceIn = 50.0
+    /** FAR preset distance (in): about 3190 rpm, a 168 rpm window straight on (wider off-axis). */
+    @JvmField var farDistanceIn = 90.0
     /** Idle speed while "idle" is on and no shot is requested. 0 = coast. */
     @JvmField var idleRpm = 1200.0
     /** Owner: idle on by default (shorter spin-up). Teleop also follows TeleopConfig.idleBetweenShots. */
@@ -173,12 +176,19 @@ object ShooterConfig {
         with(ShotEnvelope.model) {
             Tunables.register("shot.launchAngleDeg", ::launchAngleDeg)
             Tunables.register("shot.exitHeightIn", ::exitHeightIn)
-            Tunables.register("shot.targetHeightIn", ::targetHeightIn)
             Tunables.register("shot.wheelDiameterMm", ::wheelDiameterMm)
             Tunables.register("shot.slipEfficiency", ::slipEfficiency)
-            Tunables.register("shot.minEntryDeg", ::minEntryDeg)
-            Tunables.register("shot.maxEntryDeg", ::maxEntryDeg)
             Tunables.register("shot.maxRpm", ::maxRpm)
+            Tunables.register("shot.ballRadiusIn", ::ballRadiusIn)
+            Tunables.register("shot.dragPerIn", ::dragPerIn)
+            Tunables.register("shot.openingBottomIn", ::openingBottomIn)
+            Tunables.register("shot.openingHeightIn", ::openingHeightIn)
+            Tunables.register("shot.openingWidthIn", ::openingWidthIn)
+            Tunables.register("shot.openingTiltDeg", ::openingTiltDeg)
+            Tunables.register("shot.cellDepthIn", ::cellDepthIn)
+            Tunables.register("shot.edgeMarginIn", ::edgeMarginIn)
+            Tunables.register("shot.wallRestitution", ::wallRestitution)
+            Tunables.register("shot.minWindowRpm", ::minWindowRpm)
         }
         Tunables.register("shooter.lutD0", ::lutD0)
         Tunables.register("shooter.lutRpm0", ::lutRpm0)
@@ -259,9 +269,10 @@ object ShooterConfig {
     }
 
     /**
-     * Flywheel rpm of [preset]: the shot model ([ShotEnvelope]) at the preset distance, clamped
-     * into the legal envelope and capped at its maxRpm. Follows `shot.*` retuning, no stored rpm.
-     * An unusable model (no solution) gives its maxRpm, so the fallback still spins.
+     * Flywheel rpm of [preset]: the center of the shot model's scoring window ([ShotEnvelope]) at
+     * the preset distance, straight on, clamped into the envelope and capped at its maxRpm.
+     * Follows `shot.*` retuning, no stored rpm. An unusable model (no window) gives its maxRpm, so
+     * the fallback still spins.
      */
     fun presetRpm(preset: ShotPreset): Double {
         val model = ShotEnvelope.model
@@ -350,7 +361,11 @@ class Shooter(
     private val faultSignal = FaultSignal { Feedback.signal(FeedbackEvent.SHOOTER_FAULT) }
     private val jamParams = ShooterGuard.JamParams()
     private val deadParams = DeadSensorDetector.Params()
-    private var shotTable: ShotTable = ShooterConfig.buildShotTable()
+    private var shotTable: ShotTable = ShooterConfig.buildShotTable().also {
+        // Build the whole shot-model cache now, at init: AimSolver's range check reads any row of
+        // it from the loop, and a lazy row build there would stall a loop.
+        ShotEnvelope.model.prepare()
+    }
 
     // Requests
     /** Shot target, flywheel rpm; 0 = no shot requested (idle or coast). */
