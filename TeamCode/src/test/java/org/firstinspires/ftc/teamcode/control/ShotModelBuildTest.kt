@@ -98,4 +98,20 @@ class ShotModelBuildTest {
         assertTrue(m.flywheelRpm(60.0).isNaN())
         assertTrue(m.isReady)
     }
+
+    @Test fun buildDoneHookRunsOnTheBuildThreadWithAFullyBuiltModel() {
+        val m = changed()
+        val done = java.util.concurrent.CountDownLatch(1)
+        var thread = ""
+        var rpm = Double.NaN
+        m.onBuildDone = { built ->
+            thread = Thread.currentThread().name
+            rpm = built.flywheelRpm(60.0)
+            done.countDown()
+        }
+        m.startNonBlocking()
+        assertTrue(done.await(60, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals("ShotModelBuild", thread)
+        assertEquals(ShotModel().also { it.openingBottomIn = 54.0 }.flywheelRpm(60.0), rpm, 0.0)
+    }
 }

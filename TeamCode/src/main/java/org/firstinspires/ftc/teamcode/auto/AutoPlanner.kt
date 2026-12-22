@@ -81,6 +81,9 @@ object AutoTargets {
      */
     fun shoot(alliance: Alliance, role: CellRole): FieldPose? = ShotEnvelope.bestPose(alliance, role)
 
+    /** [shoot] for the match loop: the warmed pose only, never a search ([ShotEnvelope.cachedPose]). */
+    fun shootCached(alliance: Alliance, role: CellRole): FieldPose? = ShotEnvelope.cachedPose(alliance, role)
+
     fun collectApproach(alliance: Alliance, spot: PickupSpot): FieldPose {
         val p = AutoPaths
         val red = when (spot) {

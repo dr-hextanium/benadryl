@@ -33,6 +33,14 @@ object ShotEnvelope {
 
     private val cache = HashMap<Key, FieldPose?>()
 
+    /** Last pose found per CELL (red frame) under any settings: the match fallback until re-warmed. */
+    private val lastPose = HashMap<CellRole, FieldPose>()
+
+    init {
+        // A background shot table build warms the poses on its own thread when it finishes.
+        Shot.model.onBuildDone = { built -> warmFrom(built) }
+    }
+
     val model: ShotModel get() = Shot.model
 
     fun distanceIn(x: Double, y: Double, cell: CellOpening): Double = hypot(x - cell.center.x, y - cell.center.y)
@@ -50,10 +58,12 @@ object ShotEnvelope {
     fun contains(x: Double, y: Double, cell: CellOpening): Boolean = quality(x, y, cell) > 0.0
 
     /** The model's [ShotModel.quality] for a launch from (x, y); 0 outside the envelope or facing. */
-    fun quality(x: Double, y: Double, cell: CellOpening): Double {
+    fun quality(x: Double, y: Double, cell: CellOpening): Double = quality(x, y, cell, model)
+
+    private fun quality(x: Double, y: Double, cell: CellOpening, m: ShotModel): Double {
         val a = approachDeg(x, y, cell)
         if (!(a <= MAX_APPROACH_DEG)) return 0.0
-        return model.quality(distanceIn(x, y, cell), a)
+        return m.quality(distanceIn(x, y, cell), a)
     }
 
     /**
@@ -69,14 +79,60 @@ object ShotEnvelope {
         if (!model.isReady) return null
         val key = key(role)
         // A null result is cached too: without that every call would re-run the grid search.
-        val red = if (cache.containsKey(key)) cache[key] else search(Alliance.RED, role).also { cache[key] = it }
+        val red = if (cache.containsKey(key)) cache[key] else search(Alliance.RED, role, model).also { store(key, role, it) }
+        return forAlliance(alliance, red)
+    }
+
+    /**
+     * The match path (a shooting step, on the loop thread): never searches. The warmed pose for
+     * the current settings; if those were never searched, the last pose found for [role] under
+     * earlier settings (the shooting phase still only feeds inside the current envelope); else
+     * null and the step is skipped.
+     */
+    @Synchronized
+    fun cachedPose(alliance: Alliance, role: CellRole): FieldPose? {
+        val key = key(role)
+        val red = if (cache.containsKey(key)) cache[key] else lastPose[role]
+        return forAlliance(alliance, red)
+    }
+
+    /**
+     * Warms both CELLs from [built], a fully built model the caller owns (the shot table build
+     * thread's copy). The search runs outside the lock, so the loop's [cachedPose] never waits on it.
+     */
+    fun warmFrom(built: ShotModel): Int {
+        var found = 0
+        for (role in CellRole.values()) {
+            val key = key(role, built)
+            val known = synchronized(this) { if (cache.containsKey(key)) cache[key] else MISSING }
+            val red = if (known !== MISSING) known else search(Alliance.RED, role, built)
+            if (known === MISSING) synchronized(this) { store(key, role, red) }
+            if (red != null) found++
+        }
+        return found
+    }
+
+    @Synchronized
+    internal fun clearForTest() {
+        cache.clear()
+        lastPose.clear()
+    }
+
+    private val MISSING = FieldPose(Double.NaN, Double.NaN, Double.NaN)
+
+    private fun store(key: Key, role: CellRole, red: FieldPose?) {
+        cache[key] = red
+        if (red != null) lastPose[role] = red
+    }
+
+    private fun forAlliance(alliance: Alliance, red: FieldPose?): FieldPose? {
         if (red == null) return null
         return if (alliance == Alliance.RED) red else FieldMap.forAlliance(alliance, red)
     }
 
     /**
-     * Searches the shot pose of BOTH CELLs now (AUTO INIT), so a TIP mid-match never runs the
-     * grid search in the loop. Blue is red rotated, so this covers both alliances. Returns how
+     * Searches the shot pose of BOTH CELLs now (AUTO INIT, or tests), so a TIP mid-match never
+     * runs the grid search in the loop ([cachedPose]). Blue is red rotated, so this covers both alliances. Returns how
      * many CELLs have a pose.
      */
     fun warm(): Int = CellRole.values().count { bestPose(Alliance.RED, it) != null }
@@ -85,9 +141,10 @@ object ShotEnvelope {
     @Synchronized
     fun isWarm(role: CellRole): Boolean = cache.containsKey(key(role))
 
-    private fun key(role: CellRole) = Key(Alliance.RED, role, AutoPaths.shotDistanceIn, AutoTiming.keepOutMarginIn, modelKey())
+    private fun key(role: CellRole, m: ShotModel = model) =
+        Key(Alliance.RED, role, AutoPaths.shotDistanceIn, AutoTiming.keepOutMarginIn, modelKey(m))
 
-    private fun modelKey(): List<Double> = with(model) {
+    private fun modelKey(m: ShotModel): List<Double> = with(m) {
         listOf(
             launchAngleDeg, exitHeightIn, wheelDiameterMm, slipEfficiency, maxRpm, ballRadiusIn, dragPerIn,
             openingBottomIn, openingHeightIn, openingWidthIn, openingTiltDeg, cellDepthIn, edgeMarginIn,
@@ -95,7 +152,7 @@ object ShotEnvelope {
         )
     }
 
-    private fun search(alliance: Alliance, role: CellRole): FieldPose? {
+    private fun search(alliance: Alliance, role: CellRole, m: ShotModel): FieldPose? {
         val planner = AutoPlanner(alliance)
         val cell = FieldMap.cellOpening(alliance, role)
         var best: FieldPose? = null
@@ -105,7 +162,7 @@ object ShotEnvelope {
         while (x <= Field.WALL_INNER_MAX) {
             var y = Field.WALL_INNER_MIN
             while (y <= Field.WALL_INNER_MAX) {
-                val q = quality(x, y, cell)
+                val q = quality(x, y, cell, m)
                 if (q > 0.0) {
                     val err = abs(distanceIn(x, y, cell) - AutoPaths.shotDistanceIn)
                     // Distance first (to within 1 in), then the more forgiving shot.

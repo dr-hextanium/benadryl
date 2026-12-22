@@ -91,19 +91,29 @@ class BuilderAuto : LinearOpMode() {
             config = loaded.config,
             customSteps = loaded.config.steps.takeIf { loaded.config.preset == Preset.CUSTOM },
         )
-        // Both CELLs' shot poses now, not on the first TIP mid-match (a grid search in the loop).
-        // A shot table still building in the background (shot.* geometry changed) is waited for here.
+        // Both CELLs' shot poses now: a shooting step in the match only reads them, never searches.
+        // A shot table still building in the background (shot.* geometry changed) is waited for here,
+        // but START or STOP ends the wait at once; the build thread warms the poses when it finishes.
         if (!ShotEnvelope.model.isReady) {
             telemetry.addLine("Building the shot table (shot.* geometry changed)...")
             telemetry.update()
         }
-        if (!ShotEnvelope.model.awaitReady(SHOT_TABLE_WAIT_MS)) Robot.warn("shot table still building: shot poses wait for it")
-        ShotEnvelope.warm()
+        val waitStart = clock.milliseconds()
+        while (!ShotEnvelope.model.isReady && opModeInInit() && clock.milliseconds() - waitStart < SHOT_TABLE_WAIT_MS) {
+            sleep(10)
+        }
+        if (ShotEnvelope.model.isReady) {
+            ShotEnvelope.warm()
+        } else {
+            Robot.warn("shot table still building: shot poses are warmed when it finishes, shooting steps skip until then")
+        }
         val notes = (loaded.warnings + Robot.warnings.map { "!! $it" })
             .map { "<small><font color=\"#909090\">${it.replace("<", "&lt;")}</font></small>" }
 
         while (opModeInInit()) {
             val wasLocked = state.locked
+            // Cheap once warmed; picks up a build that finished during INIT or a tunable change.
+            if (ShotEnvelope.model.isReady) ShotEnvelope.warm()
             buttons.update(gamepad1)
             for (action in buttons.pressed) state = BuilderMenu.handle(state, action)
             state = BuilderMenu.tick(state, gamepad1.options, clock.seconds())
@@ -112,7 +122,7 @@ class BuilderAuto : LinearOpMode() {
         }
         val alliance = state.alliance
         val config = state.config
-        if (ShotEnvelope.model.isReady) ShotEnvelope.warm() // settings may have changed during INIT; never wait after START
+        // No warm here: after START a search would delay the auto. The INIT loop kept the poses warm.
 
         // Every exit path from here saves the HIVE state and (in Robot.stop) the pose.
         tracker = autoHiveTracker(alliance)

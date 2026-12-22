@@ -60,7 +60,8 @@ fun autoHiveTracker(alliance: Alliance): HiveTracker = HiveTracker(
  *
  * - Leave: drive straight off the start wall; done as soon as the footprint clears every wall.
  * - ScorePreload / TipHive: spin up early, drive to the shooting pose for the CELL the tracker
- *   believes is up ([ShotEnvelope]; no pose in the envelope aborts the step unlaunched), aim the turret, feed until N shots are counted or time runs out, then wait
+ *   believes is up (the pose warmed in INIT or by the shot table build, never searched in the
+ *   loop: [ShotEnvelope.cachedPose]; no pose aborts the step unlaunched), aim the turret, feed until N shots are counted or time runs out, then wait
  *   briefly for the tracker to confirm the TIP. Never launches without a valid aim solution.
  * - Collect: intake on, drive to the approach pose, then slowly onto the pickup pose.
  * - Park: into our LOADING ZONE, not touching the wall; done as soon as that holds. Its deadline
@@ -143,7 +144,7 @@ class PedroStepRunner(
         val phases = listOf(
             RunOnce(shooter) { shooter.spinForDistance(predictedDistance(ctx.alliance, role()), ShotPreset.NEAR) },
             DriveTo(
-                "$label drive", f, planner, { AutoTargets.shoot(ctx.alliance, role()) },
+                "$label drive", f, planner, { AutoTargets.shootCached(ctx.alliance, role()) },
                 { AutoTiming.travelMaxPower }, clock, null, m.drive, activity = pathActivity,
             ),
             ShootPhase(f, m, tracker, aim, shots, clock),
@@ -177,7 +178,7 @@ class PedroStepRunner(
     }
 
     private fun predictedDistance(alliance: Alliance, role: CellRole): Double =
-        AutoTargets.shoot(alliance, role)?.let { aim.solve(it, FieldMap.cellOpening(alliance, role)).distanceIn } ?: Double.NaN
+        AutoTargets.shootCached(alliance, role)?.let { aim.solve(it, FieldMap.cellOpening(alliance, role)).distanceIn } ?: Double.NaN
 
     private fun step(
         label: String,
