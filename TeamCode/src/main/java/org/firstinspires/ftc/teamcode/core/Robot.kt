@@ -8,6 +8,7 @@ import com.qualcomm.robotcore.hardware.HardwareMap
 import com.qualcomm.robotcore.hardware.I2cDeviceSynchSimple
 import org.firstinspires.ftc.robotcore.external.Telemetry
 import org.firstinspires.ftc.robotcore.external.navigation.VoltageUnit
+import org.firstinspires.ftc.teamcode.control.ShotEnvelope
 import org.firstinspires.ftc.teamcode.pedroPathing.LatchedLocalizer
 import org.firstinspires.ftc.teamcode.pedroPathing.PoseGuard
 
@@ -78,7 +79,8 @@ object Robot {
     /** What to shed this loop while [loopSlow] (vision, current reads). Updated at the top of [read]. */
     val shed = LoadShedder()
 
-    private val warningList = ArrayList<String>()
+    /** Copy-on-write: the shot table build thread may warn while the opmode thread reads. */
+    private val warningList = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     /** Init-time problems (missing devices, bad config) for the driver station. Never cleared mid-run. */
     val warnings: List<String> get() = warningList
@@ -111,7 +113,7 @@ object Robot {
 
     /** Record an init-time warning shown on the driver station. */
     fun warn(message: String) {
-        if (message !in warningList) warningList.add(message)
+        warningList.addIfAbsent(message)
     }
 
     /** Add subsystems to the loop fan-out and to the scheduler. Call during OpMode init only. */
@@ -171,6 +173,7 @@ object Robot {
     /** Cancel all commands and hand the last pose to the next OpMode. Safe after a failed init. */
     fun stop() {
         scheduler.cancelAll()
+        ShotEnvelope.model.abandonBuild() // a background shot table build does not outlive the opmode
         val f = follower ?: return
         try {
             Globals.saveHandoffPose(poseGuard.pose ?: f.pose()) // rejects NaN, off-field and the (0, 0, 0) placeholder

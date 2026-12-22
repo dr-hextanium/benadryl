@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.control
 
+import org.firstinspires.ftc.teamcode.core.Robot
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.PI
 import kotlin.math.abs
@@ -224,32 +225,74 @@ class ShotModel {
     @Volatile private var published: Published? = null
     /** Tests: the background build waits while this is true. */
     @Volatile internal var holdBackgroundBuild = false
+    /** Tests: the background build throws on its first row. */
+    @Volatile internal var failBuildForTest = false
     private val buildGeneration = AtomicInteger()
 
+    /** Tests: background builds started since construction. */
+    @Volatile internal var buildsStarted = 0
+        private set
+
+    /**
+     * Called on the build thread right after a build for the current geometry finishes, with the
+     * build's own fully built model (a private copy: safe to query from that thread). AUTO warms
+     * its shot poses here so the loop never searches.
+     */
+    @Volatile var onBuildDone: ((ShotModel) -> Unit)? = null
+
     /** Rows built in the background, published one at a time (lo/hi written before [rowsDone]). */
-    private class Published(@JvmField val key: DoubleArray) {
+    private class Published(@JvmField val key: DoubleArray, @JvmField val gen: Int) {
         @JvmField val lo = DoubleArray(ROWS * COLS) { Double.NaN }
         @JvmField val hi = DoubleArray(ROWS * COLS) { Double.NaN }
         @Volatile @JvmField var rowsDone = 0
+        @Volatile @JvmField var done = false
+        @Volatile @JvmField var failed = false
+        @Volatile @JvmField var thread: Thread? = null
     }
 
     /** True while queries never solve on the calling thread ([startNonBlocking]). */
     val isNonBlocking: Boolean get() = nonBlocking
 
     /**
+     * The current geometry cannot be built: a non-finite field, or the background build threw.
+     * Every query then reads as no window, so the shooter uses its presets.
+     */
+    val buildFailed: Boolean
+        get() {
+            syncGeometry()
+            if (unbuildable) return true
+            val p = published ?: return false
+            return p.failed && p.key.contentEquals(geomKey)
+        }
+
+    /** Tests: the build for the current geometry completed. */
+    internal val buildFinished: Boolean
+        get() {
+            val p = published ?: return false
+            return p.done && p.key.contentEquals(geomKey)
+        }
+
+    /** Tests: a build thread is still alive. */
+    internal val buildRunning: Boolean get() = published?.thread?.isAlive == true
+
+    /**
      * Robot mode, call at init: load [ShotModelTable] if its hash matches this geometry, else
-     * build every row on a background thread. From now on no query solves on the calling thread;
-     * unbuilt rows read as no window until the build publishes them. A later geometry change
-     * (tuning) loads the table again or starts a new background build. Returns true if the table
-     * loaded (everything ready now).
+     * build every row on a background thread (unless a build for this geometry is already running
+     * or finished). From now on no query solves on the calling thread; unbuilt rows read as no
+     * window until the build publishes them. A later geometry change (tuning) loads the table
+     * again or starts a new background build. Returns true if everything is ready now.
      */
     fun startNonBlocking(): Boolean {
         nonBlocking = true
         syncGeometry()
-        if (rowsAllBuilt()) return true
-        if (adoptTable()) return true
-        startBuild()
-        return false
+        ensureBuilt()
+        return isReady
+    }
+
+    /** OpMode stop: a running build exits at its next row; the next [startNonBlocking] restarts it. */
+    fun abandonBuild() {
+        val p = published ?: return
+        if (!p.done && !p.failed) buildGeneration.incrementAndGet()
     }
 
     /** Every row is available for the current geometry (always true for a standalone model). */
@@ -305,6 +348,19 @@ class ShotModel {
         return true
     }
 
+    /**
+     * The one place a background build starts (robot mode): nothing for an unbuildable geometry
+     * or one whose rows are all here, the table when it matches, else a build unless one for this
+     * geometry is running, finished or failed.
+     */
+    private fun ensureBuilt() {
+        if (!nonBlocking || unbuildable || rowsAllBuilt()) return
+        if (adoptTable()) return
+        val p = published
+        if (p != null && p.key.contentEquals(geomKey) && (p.done || p.failed || p.gen == buildGeneration.get())) return
+        startBuild()
+    }
+
     /** Loads [ShotModelTable] into the cache if its hash matches the current geometry. */
     private fun adoptTable(): Boolean {
         if (geometryHash() != ShotModelTable.HASH) return false
@@ -313,34 +369,64 @@ class ShotModel {
         System.arraycopy(t.hi, 0, cacheHi, 0, ROWS * COLS)
         rowBuilt.fill(true)
         rangeDone.fill(false)
+        buildGeneration.incrementAndGet() // a build for another geometry is no longer wanted
         return true
     }
 
     private fun startBuild() {
+        buildsStarted++
         val gen = buildGeneration.incrementAndGet()
         val snapshot = ShotModel()
         snapshot.copyFrom(this)
-        val pub = Published(geomKey.copyOf())
+        val pub = Published(geomKey.copyOf(), gen)
         published = pub
-        val thread = Thread({
+        val thread = Thread({ runBuild(snapshot, pub, gen) }, "ShotModelBuild")
+        thread.isDaemon = true
+        thread.priority = Thread.MIN_PRIORITY
+        pub.thread = thread
+        thread.start()
+    }
+
+    /** Build thread body. Never throws: an uncaught throw on any thread kills the RC app. */
+    private fun runBuild(snapshot: ShotModel, pub: Published, gen: Int) {
+        try {
             for (r in 0 until ROWS) {
                 while (holdBackgroundBuild && buildGeneration.get() == gen) Thread.sleep(5)
-                if (buildGeneration.get() != gen) return@Thread
+                if (buildGeneration.get() != gen) return
+                if (failBuildForTest) throw IllegalStateException("test failure")
                 snapshot.syncGeometry()
                 snapshot.computeRow(r)
                 System.arraycopy(snapshot.cacheLo, r * COLS, pub.lo, r * COLS, COLS)
                 System.arraycopy(snapshot.cacheHi, r * COLS, pub.hi, r * COLS, COLS)
                 pub.rowsDone = r + 1
             }
-        }, "ShotModelBuild")
-        thread.isDaemon = true
-        thread.priority = Thread.MIN_PRIORITY
-        thread.start()
+            pub.done = true
+        } catch (e: InterruptedException) {
+            return
+        } catch (e: Throwable) {
+            pub.failed = true
+            warn("shot table build failed (${e.javaClass.simpleName}): shooter presets until shot.* changes")
+            return
+        }
+        if (buildGeneration.get() != gen) return
+        try {
+            onBuildDone?.invoke(snapshot)
+        } catch (e: Throwable) {
+            warn("shot pose warm-up failed (${e.javaClass.simpleName})")
+        }
+    }
+
+    private fun warn(message: String) {
+        try {
+            Robot.warn(message)
+        } catch (e: Throwable) {
+            // Never let a warning take down the build thread.
+        }
     }
 
     /**
      * Row [r] usable now: built, or (standalone) solved here, or (non-blocking) copied from the
-     * background build once it is published for this geometry.
+     * background build once it is published for this geometry. A failed build reads as no window.
      */
     private fun rowReady(r: Int): Boolean {
         if (rowBuilt[r]) return true
@@ -349,7 +435,14 @@ class ShotModel {
             return true
         }
         val p = published ?: return false
-        if (p.rowsDone <= r || !p.key.contentEquals(geomKey)) return false
+        if (!p.key.contentEquals(geomKey)) return false
+        if (p.failed) {
+            java.util.Arrays.fill(cacheLo, r * COLS, (r + 1) * COLS, Double.NaN)
+            java.util.Arrays.fill(cacheHi, r * COLS, (r + 1) * COLS, Double.NaN)
+            rowBuilt[r] = true
+            return true
+        }
+        if (p.rowsDone <= r) return false
         System.arraycopy(p.lo, r * COLS, cacheLo, r * COLS, COLS)
         System.arraycopy(p.hi, r * COLS, cacheHi, r * COLS, COLS)
         rowBuilt[r] = true
@@ -403,15 +496,37 @@ class ShotModel {
     private val rangeMax = DoubleArray(ROWS) { Double.NaN }
     private val rangeDone = BooleanArray(ROWS)
 
+    private var geomSynced = false
+    /** A geometry field is NaN or infinite: no window anywhere, never built or hashed against the table. */
+    private var unbuildable = false
+
+    private fun same(a: Double, b: Double): Boolean =
+        java.lang.Double.doubleToLongBits(a) == java.lang.Double.doubleToLongBits(b)
+
     private fun syncGeometry() {
         val k = geomKey
-        if (k[0] == launchAngleDeg && k[1] == exitHeightIn && k[2] == ballRadiusIn && k[3] == dragPerIn &&
-            k[4] == openingBottomIn && k[5] == openingHeightIn && k[6] == openingWidthIn && k[7] == openingTiltDeg &&
-            k[8] == cellDepthIn && k[9] == edgeMarginIn && k[10] == wallRestitution
+        // Bit equality, so a NaN field compares equal to itself and the key settles (no re-entry).
+        if (geomSynced && same(k[0], launchAngleDeg) && same(k[1], exitHeightIn) && same(k[2], ballRadiusIn) &&
+            same(k[3], dragPerIn) && same(k[4], openingBottomIn) && same(k[5], openingHeightIn) &&
+            same(k[6], openingWidthIn) && same(k[7], openingTiltDeg) && same(k[8], cellDepthIn) &&
+            same(k[9], edgeMarginIn) && same(k[10], wallRestitution)
         ) return
+        geomSynced = true
         k[0] = launchAngleDeg; k[1] = exitHeightIn; k[2] = ballRadiusIn; k[3] = dragPerIn
         k[4] = openingBottomIn; k[5] = openingHeightIn; k[6] = openingWidthIn; k[7] = openingTiltDeg
         k[8] = cellDepthIn; k[9] = edgeMarginIn; k[10] = wallRestitution
+        rangeDone.fill(false)
+        unbuildable = false
+        for (i in 0 until GEOM_FIELDS) if (!k[i].isFinite()) unbuildable = true
+        if (unbuildable) {
+            // Unbuildable: every row is "built" with no window, so nothing solves, waits or builds.
+            cacheLo.fill(Double.NaN)
+            cacheHi.fill(Double.NaN)
+            rowBuilt.fill(true)
+            buildGeneration.incrementAndGet()
+            if (nonBlocking) warn("shot.* geometry is not finite: shooter presets until it is fixed")
+            return
+        }
         val tilt = Math.toRadians(openingTiltDeg)
         tw = cos(tilt)
         tz = sin(tilt)
@@ -425,9 +540,8 @@ class ShotModel {
         cosLaunch = cos(a)
         sinLaunch = sin(a)
         rowBuilt.fill(false)
-        rangeDone.fill(false)
-        // Robot mode: never solve here. Reload the table or rebuild in the background.
-        if (nonBlocking && !adoptTable()) startBuild()
+        // Robot mode: never solve here. Reload the table or build in the background.
+        ensureBuilt()
     }
 
     private fun syncRange() {
