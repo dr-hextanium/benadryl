@@ -14,10 +14,19 @@ import org.firstinspires.ftc.teamcode.core.io.CachedServo
 /** Depollinator arm tunables (left-servo positions; the right follows). Keys `depollinator.<field>`. */
 @Configurable
 object DepollinatorConfig {
-    @JvmField var stowPosition = 0.10
-    @JvmField var deployPosition = 0.38
+    /**
+     * Stowed: the arm swung to the end of its travel ([minPosition]). CAD follow-up (Dec 21): the
+     * 100 deg swing as modeled leaves the robot 18.3 in long, so stow needs about 105 to 110 deg
+     * from deploy. Full travel gives the most room for that; confirm the 18 in sizing box at INIT.
+     */
+    @JvmField var stowPosition = 0.05
+    /**
+     * Deployed: the foot flat on the floor. About 110 deg from stow (110 / 355 = 0.31 of a 355 deg
+     * Axon on the full-range PWM, 1:1 belts). Tune on the robot with ServoTuner.
+     */
+    @JvmField var deployPosition = 0.36
     /** Placeholder middle position until the arm's role is known. */
-    @JvmField var midPosition = 0.24
+    @JvmField var midPosition = 0.20
     @JvmField var minPosition = 0.05
     @JvmField var maxPosition = 0.95
     /** Right servo gets 1 - p (servos face each other). */
@@ -47,7 +56,7 @@ object DepollinatorConfig {
 enum class ArmPosition { STOW, MID, DEPLOY }
 
 /**
- * Front Depollinator arm: two Axon Minis, 1:1 belts, about 100 degrees of swing. Its game role is
+ * Front Depollinator arm: two Axon Minis, 1:1 belts, about 105 to 110 degrees from stow to deploy. Its game role is
  * unknown (docs/CAD.md open question 4), so this is a generic two-servo arm with named positions.
  *
  * INIT safety (G403): nothing is written before [start], even the stow position; the first

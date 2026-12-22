@@ -1,6 +1,9 @@
 package org.firstinspires.ftc.teamcode.feedback
 
+import com.qualcomm.robotcore.hardware.HardwareMap
 import com.qualcomm.robotcore.hardware.Servo
+import org.firstinspires.ftc.teamcode.core.Devices
+import org.firstinspires.ftc.teamcode.core.HardwareNames
 
 /** A robot-mounted status light driven by [IndicatorPalette] indices. */
 fun interface IndicatorLight {
@@ -66,6 +69,17 @@ class ServoIndicatorLight(
 
 /** Factories for the supported lights. Positions come from [FeedbackConfig]. */
 object IndicatorLights {
+    /**
+     * The configured robot light, or null. Benadryl has none, so with
+     * [FeedbackConfig.robotLightEnabled] false (the default) this never touches the hardware map
+     * and never adds a missing-device warning.
+     */
+    fun fromConfig(hardwareMap: HardwareMap): IndicatorLight? {
+        if (!FeedbackConfig.robotLightEnabled) return null
+        val servo = Devices.optional(hardwareMap, Servo::class.java, HardwareNames.Lights.LED) ?: return null
+        return if (FeedbackConfig.robotLightIsGoBilda) goBilda(servo) else blinkin(servo)
+    }
+
     fun blinkin(servo: Servo): IndicatorLight = ServoIndicatorLight(servo) { color ->
         with(FeedbackConfig) {
             when (color) {

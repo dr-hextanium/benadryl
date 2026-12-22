@@ -33,6 +33,7 @@ object ConfiguredFeedbackProfile : FeedbackProfile {
         when (event) {
             FeedbackEvent.INTAKE_JAM -> intakeJamCooldownSec
             FeedbackEvent.SHOOTER_FAULT -> shooterFaultCooldownSec
+            FeedbackEvent.TURRET_JAM -> turretJamCooldownSec
             FeedbackEvent.AUTO_END -> autoEndCooldownSec
             FeedbackEvent.FALLBACK_ENGAGED -> fallbackEngagedCooldownSec
             FeedbackEvent.LOW_BATTERY -> lowBatteryCooldownSec
@@ -50,6 +51,7 @@ object ConfiguredFeedbackProfile : FeedbackProfile {
         when (event) {
             FeedbackEvent.INTAKE_JAM -> intakeJamRgb
             FeedbackEvent.SHOOTER_FAULT -> shooterFaultRgb
+            FeedbackEvent.TURRET_JAM -> turretJamRgb
             FeedbackEvent.AUTO_END -> autoEndRgb
             FeedbackEvent.FALLBACK_ENGAGED -> fallbackEngagedRgb
             FeedbackEvent.LOW_BATTERY -> lowBatteryRgb

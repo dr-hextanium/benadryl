@@ -5,6 +5,15 @@ import com.bylazar.configurables.annotations.Configurable
 /** Every feedback tunable. Colors are 0xRRGGBB for the controller LED. */
 @Configurable
 object FeedbackConfig {
+    /**
+     * Benadryl has no robot light (owner, Dec 21): feedback is the gamepad lightbar and rumble only.
+     * Set true only if a Blinkin or goBILDA indicator is added and configured as
+     * HardwareNames.Lights.LED; while false the light is never looked up, so no missing-device warning.
+     */
+    @JvmField var robotLightEnabled = false
+    /** Which light [robotLightEnabled] drives: true = goBILDA RGB indicator, false = REV Blinkin. */
+    @JvmField var robotLightIsGoBilda = true
+
     // Rumble feel
     @JvmField var strength = 0.8
     @JvmField var blipMs = 120
@@ -24,6 +33,7 @@ object FeedbackConfig {
     // Controller LED color per event
     @JvmField var intakeJamRgb = 0xFF0000
     @JvmField var shooterFaultRgb = 0xFF0000
+    @JvmField var turretJamRgb = 0xFF0000
     @JvmField var autoEndRgb = 0xFFFFFF
     @JvmField var fallbackEngagedRgb = 0xFFA000
     @JvmField var lowBatteryRgb = 0xFF6000
@@ -38,6 +48,7 @@ object FeedbackConfig {
     // Minimum seconds between two plays of the same event
     @JvmField var intakeJamCooldownSec = 3.0
     @JvmField var shooterFaultCooldownSec = 3.0
+    @JvmField var turretJamCooldownSec = 3.0
     @JvmField var autoEndCooldownSec = 0.0
     @JvmField var fallbackEngagedCooldownSec = 5.0
     @JvmField var lowBatteryCooldownSec = 30.0

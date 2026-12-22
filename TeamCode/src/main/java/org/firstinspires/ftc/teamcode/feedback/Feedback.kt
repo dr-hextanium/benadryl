@@ -6,10 +6,11 @@ import org.firstinspires.ftc.teamcode.input.Clock
 /**
  * The robot's one feedback bus. Subsystems call [signal] or [report]; the opmode calls [write]
  * once per loop in the write phase. Rumble goes to the driver pad; the LED color is mirrored to
- * every attached pad and the robot light.
+ * every attached pad's lightbar, and to the robot light if one is configured (Benadryl has none,
+ * see [FeedbackConfig.robotLightEnabled]).
  *
  * ```
- * Feedback.attach(gamepad1, IndicatorLights.goBilda(hardwareMap.servo.get(HardwareNames.Lights.LED)))
+ * Feedback.attach(gamepad1, IndicatorLights.fromConfig(hardwareMap), gamepad2)
  * Feedback.report(FeedbackEvent.INTAKE_JAM, intake.isJammed)
  * Feedback.write()
  * ```

@@ -5,10 +5,16 @@ package org.firstinspires.ftc.teamcode.core
  * name string literal.
  *
  * Device list from docs/CAD.md: 8 motors (4 drive, intake, spare, 2 shooter), 5 servos (2 turret,
- * feed gate, 2 Depollinator), Pinpoint, Limelight 3A, optional light. Make the Driver Station
- * configuration use exactly these names; one object per subsystem.
+ * feed gate, 2 Depollinator), Pinpoint, Limelight 3A, turret analog feedback. config/benadryl.xml
+ * is the Robot Controller configuration with exactly these names (HardwareConfigTest enforces it);
+ * docs/WIRING.md is the port table. One object per subsystem.
  */
 object HardwareNames {
+    /**
+     * goBILDA 6000 rpm bare motors, 28 CPR (owner, Dec 21), 14:1 belts. The SDK has no bare-motor
+     * type; the configuration uses goBILDA5202SeriesMotor, whose rated ticks/s (about 2786) matches
+     * 6000 rpm x 28 CPR (2800). Its ticksPerRev does not, so never read ticksPerRev from these.
+     */
     object Drive {
         const val FRONT_LEFT = "frontLeft"
         const val FRONT_RIGHT = "frontRight"
@@ -38,11 +44,11 @@ object HardwareNames {
         const val SERVO_LEFT = "turretLeft"
         const val SERVO_RIGHT = "turretRight"
 
-        /** Optional Axon analog feedback on an analog port. */
+        /** Axon analog feedback (left turret servo's feedback wire) on an analog port. */
         const val ENCODER = "turretEncoder"
     }
 
-    /** Intake stopper Axon that gates POLLEN into the flywheel. */
+    /** Intake stopper Axon: the metering gate that lets POLLEN into the turret chute one at a time. */
     object Gate {
         const val SERVO = "gate"
     }
@@ -67,7 +73,7 @@ object HardwareNames {
         const val SERVO = Gate.SERVO
     }
 
-    /** Optional indicator light. */
+    /** Indicator light. Benadryl has none (FeedbackConfig.robotLightEnabled = false); not in config/benadryl.xml. */
     object Lights {
         const val LED = "led"
     }

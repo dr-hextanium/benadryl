@@ -45,6 +45,7 @@ class ServoTuner : OpMode() {
 
     private lateinit var servos: DevicePicker<Servo>
     private lateinit var gang: ServoGang
+    private val configuredRanges = HashMap<Servo, PwmControl.PwmRange>()
     private var pair: TurretPair? = null
     private var paired = false
     private lateinit var pad: PadEdges
@@ -67,6 +68,7 @@ class ServoTuner : OpMode() {
         pad = PadEdges(gamepad1)
         menu = TelemetryMenu(telemetry, "Servo Tuner", CONTROLS)
         for (named in servos.devices) states[named.device] = ServoState()
+        for (named in servos.devices) (named.device as? PwmControl)?.let { configuredRanges[named.device] = it.pwmRange }
         menu.flash(loadError?.let { "tuning.json: $it" } ?: if (servos.isEmpty) "No servos in the active config" else "Nothing moves until START, then the dpad")
     }
 
@@ -184,12 +186,16 @@ class ServoTuner : OpMode() {
         return mapping.turretDegFor(position)
     }
 
-    /** Puts every servo back on the default range, then releases all (PWM off) so nothing fights. */
+    /**
+     * Puts every servo back on the range its configuration gave it (the Axons are ServoFullRange;
+     * the hardware map outlives this opmode, so a toggled range would leak into the next match),
+     * then releases all (PWM off) so nothing fights.
+     */
     override fun stop() {
         flipping = false
         for (named in servos.devices) {
             val pwm = named.device as? PwmControl ?: continue
-            pwm.pwmRange = PwmControl.PwmRange.defaultRange
+            pwm.pwmRange = configuredRanges[named.device] ?: PwmControl.PwmRange.defaultRange
         }
         gang.releaseAll()
     }

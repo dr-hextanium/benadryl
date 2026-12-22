@@ -21,9 +21,12 @@ class AimSolver @JvmOverloads constructor(@JvmField val config: Config = Config(
         /** Turret axis in the robot frame: 0.60 in forward of center, centered (docs/CAD.md). */
         @JvmField var pivotForwardIn = 0.60
         @JvmField var pivotLeftIn = 0.0
-        /** Turret soft limits: read from [TurretConfig], the single source of truth. */
-        val softMinDeg: Double get() = TurretConfig.softMinDeg
-        val softMaxDeg: Double get() = TurretConfig.softMaxDeg
+        /**
+         * Commandable turret range: usable servo travel and soft limits, from [TurretConfig], the
+         * single source of truth (about +/-200.9 deg by default, so every direction is reachable).
+         */
+        val softMinDeg: Double get() = TurretConfig.minDeg
+        val softMaxDeg: Double get() = TurretConfig.maxDeg
         /** Shot envelope, pivot to opening, horizontal. Placeholder until the shot table is tuned. */
         @JvmField var minRangeIn = 18.0
         @JvmField var maxRangeIn = 120.0
@@ -126,17 +129,11 @@ class AimSolver @JvmOverloads constructor(@JvmField val config: Config = Config(
     fun solve(pose: FieldPose, target: CellOpening): AimSolution =
         solve(pose.x, pose.y, pose.headingRad, target, AimSolution())
 
-    /** True if some equivalent of [turretDeg] (k * 360) lies inside the soft limits. */
-    fun reachable(turretDeg: Double): Boolean {
-        if (!turretDeg.isFinite()) return false
-        val lo = minOf(config.softMinDeg, config.softMaxDeg)
-        val hi = maxOf(config.softMinDeg, config.softMaxDeg)
-        for (k in -2..2) {
-            val a = turretDeg + 360.0 * k
-            if (a in lo..hi) return true
-        }
-        return false
-    }
+    /**
+     * True if some equivalent of [turretDeg] (k * 360) is commandable. The Turret picks the
+     * equivalent nearest its current angle ([org.firstinspires.ftc.teamcode.subsystem.TurretMapping.resolve]).
+     */
+    fun reachable(turretDeg: Double): Boolean = TurretConfig.reachable(turretDeg)
 
     private fun isPlausible(x: Double, y: Double, h: Double): Boolean {
         if (!x.isFinite() || !y.isFinite() || !h.isFinite()) return false
