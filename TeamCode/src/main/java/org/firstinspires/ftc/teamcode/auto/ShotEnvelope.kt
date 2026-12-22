@@ -64,10 +64,25 @@ object ShotEnvelope {
     @Synchronized
     fun bestPose(alliance: Alliance, role: CellRole): FieldPose? {
         // Searched in the red frame and rotated, so blue is exactly red rotated (the field is).
-        val key = Key(Alliance.RED, role, AutoPaths.shotDistanceIn, AutoTiming.keepOutMarginIn, modelKey())
-        val red = cache.getOrPut(key) { search(Alliance.RED, role) } ?: return null
+        val key = key(role)
+        // A null result is cached too: without that every call would re-run the grid search.
+        val red = if (cache.containsKey(key)) cache[key] else search(Alliance.RED, role).also { cache[key] = it }
+        if (red == null) return null
         return if (alliance == Alliance.RED) red else FieldMap.forAlliance(alliance, red)
     }
+
+    /**
+     * Searches the shot pose of BOTH CELLs now (AUTO INIT), so a TIP mid-match never runs the
+     * grid search in the loop. Blue is red rotated, so this covers both alliances. Returns how
+     * many CELLs have a pose.
+     */
+    fun warm(): Int = CellRole.values().count { bestPose(Alliance.RED, it) != null }
+
+    /** True if [role]'s shot pose for the current settings is already searched (cached). */
+    @Synchronized
+    fun isWarm(role: CellRole): Boolean = cache.containsKey(key(role))
+
+    private fun key(role: CellRole) = Key(Alliance.RED, role, AutoPaths.shotDistanceIn, AutoTiming.keepOutMarginIn, modelKey())
 
     private fun modelKey(): List<Double> = with(model) {
         listOf(

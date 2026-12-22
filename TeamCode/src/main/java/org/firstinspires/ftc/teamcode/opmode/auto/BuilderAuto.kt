@@ -11,6 +11,7 @@ import org.firstinspires.ftc.teamcode.auto.AutoTiming
 import org.firstinspires.ftc.teamcode.auto.PathFactory
 import org.firstinspires.ftc.teamcode.auto.PedroPathFollower
 import org.firstinspires.ftc.teamcode.auto.PedroStepRunner
+import org.firstinspires.ftc.teamcode.auto.ShotEnvelope
 import org.firstinspires.ftc.teamcode.auto.autoHiveTracker
 import org.firstinspires.ftc.teamcode.auto.builder.AutoContext
 import org.firstinspires.ftc.teamcode.auto.builder.AutoPlanCompiler
@@ -90,6 +91,8 @@ class BuilderAuto : LinearOpMode() {
             config = loaded.config,
             customSteps = loaded.config.steps.takeIf { loaded.config.preset == Preset.CUSTOM },
         )
+        // Both CELLs' shot poses now, not on the first TIP mid-match (a grid search in the loop).
+        ShotEnvelope.warm()
         val notes = (loaded.warnings + Robot.warnings.map { "!! $it" })
             .map { "<small><font color=\"#909090\">${it.replace("<", "&lt;")}</font></small>" }
 
@@ -103,6 +106,8 @@ class BuilderAuto : LinearOpMode() {
         }
         val alliance = state.alliance
         val config = state.config
+        ShotEnvelope.warm() // settings may have changed during INIT
+
         // Every exit path from here saves the HIVE state and (in Robot.stop) the pose.
         tracker = autoHiveTracker(alliance)
         if (isStopRequested) {
@@ -262,7 +267,10 @@ class BuilderAuto : LinearOpMode() {
     /** Warns when the plan shoots but no pose on our half is inside the shot envelope (ShotEnvelope). */
     private fun shotNote(state: MenuState): List<String> {
         val shoots = state.config.steps.any { it is AutoStep.ScorePreload || it is AutoStep.TipHive }
-        if (!shoots || CellRole.values().any { AutoTargets.shoot(state.alliance, it) != null }) return emptyList()
+        if (!shoots) return emptyList()
+        // Both CELLs every time (no short-circuit), so a tunable change re-warms the START_DOWN pose here in INIT too.
+        val found = CellRole.values().map { AutoTargets.shoot(state.alliance, it) != null }
+        if (found.any { it }) return emptyList()
         return listOf(
             "<font color=\"#FFB000\">No shot pose on our half is in the shot envelope (shot.*): shooting steps are skipped</font>",
         )
