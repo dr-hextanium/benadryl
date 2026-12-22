@@ -16,7 +16,7 @@ Robot: Benadryl. FTC 2026-27 BIOBUZZ. Competition 2027-01-16. Robot is built in 
 - Every device optional at init: a missing or failed device (hardwareMap lookup throws, I2C dead, Limelight absent) logs a warning, disables that subsystem or feature, and the robot still drives. Never crash an opmode on a missing device.
 - Sensor sanity: reject NaN, out-of-range, frozen (unchanged for N loops while commanded), and implausible jumps (pose teleports, velocity spikes). On rejection, fall back to the next simpler mode and signal FALLBACK_ENGAGED once.
 - Localization watchdog: Pinpoint status not READY, NaN pose, or pose jump beyond threshold -> freeze auto-aim to FIXED turret, keep drive working robot-centric if heading is lost.
-- Shooter: overspeed, overcurrent, and stall (commanded but not spinning) cutoffs; never feed unless at speed; timeout on spin-up -> allow manual feed on gamepad2.
+- Shooter: overspeed, power-relative jam (low rpm and current near stall current x commanded power, auto-retry with a limit), overcurrent hard cap, and stall (commanded but not spinning) cutoffs; never feed unless at speed; timeout on spin-up -> allow manual feed on gamepad2.
 - Intake: jam detection with auto reverse, retry limit, then stop and signal.
 - Servos: soft limits on every positional servo, slew limit, clamp every command.
 - Auto: per-step timeouts, global 30 s watchdog that parks, path-follow stuck detection (no progress for N ms -> skip step), never cross to opponent side (G402).

@@ -32,6 +32,7 @@ object ConfiguredFeedbackProfile : FeedbackProfile {
     override fun cooldownSec(event: FeedbackEvent): Double = with(FeedbackConfig) {
         when (event) {
             FeedbackEvent.INTAKE_JAM -> intakeJamCooldownSec
+            FeedbackEvent.SHOOTER_FAULT -> shooterFaultCooldownSec
             FeedbackEvent.AUTO_END -> autoEndCooldownSec
             FeedbackEvent.FALLBACK_ENGAGED -> fallbackEngagedCooldownSec
             FeedbackEvent.LOW_BATTERY -> lowBatteryCooldownSec
@@ -48,6 +49,7 @@ object ConfiguredFeedbackProfile : FeedbackProfile {
     private fun rgb(event: FeedbackEvent): Int = with(FeedbackConfig) {
         when (event) {
             FeedbackEvent.INTAKE_JAM -> intakeJamRgb
+            FeedbackEvent.SHOOTER_FAULT -> shooterFaultRgb
             FeedbackEvent.AUTO_END -> autoEndRgb
             FeedbackEvent.FALLBACK_ENGAGED -> fallbackEngagedRgb
             FeedbackEvent.LOW_BATTERY -> lowBatteryRgb

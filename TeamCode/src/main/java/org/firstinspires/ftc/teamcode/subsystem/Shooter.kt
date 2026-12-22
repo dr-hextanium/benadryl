@@ -15,6 +15,8 @@ import org.firstinspires.ftc.teamcode.core.ISubsystem
 import org.firstinspires.ftc.teamcode.core.Robot
 import org.firstinspires.ftc.teamcode.core.Tunables
 import org.firstinspires.ftc.teamcode.core.io.CachedMotor
+import org.firstinspires.ftc.teamcode.feedback.Feedback
+import org.firstinspires.ftc.teamcode.feedback.FeedbackEvent
 import kotlin.math.max
 
 /**
@@ -76,10 +78,25 @@ object ShooterConfig {
     // Failsafe cutoffs (<= 0 disables each)
     @JvmField var overspeedRpm = 4400.0
     /**
-     * Per-motor current held above this for [overcurrentMs] cuts power (OVERCURRENT). On by default:
-     * a jammed wheel reads 0 rpm like a dead encoder and lands in open loop, where only this can
-     * stop it; a dead encoder at normal current stays DEGRADED and keeps shooting. Spin-up surges
-     * are shorter than [overcurrentMs].
+     * Jam (JAM): commanded at least [stallMinPower], raw encoder below [stallRpm] (or no reading),
+     * and a per-motor current sample at least [jamStallFraction] x commanded power x
+     * [stallCurrentAmps], held for [jamMs]. Relative to power so the NEAR preset (0.68 x 9.2 A =
+     * 6.3 A jammed) trips too. A jammed wheel reads 0 rpm like a dead encoder and lands in open
+     * loop; this still runs there, and a dead encoder at free-spin current (1-2 A) stays DEGRADED.
+     * Spin-up surges are shorter than [jamMs]. 0 in any of the three disables it.
+     */
+    @JvmField var jamStallFraction = 0.6
+    /** One flywheel motor's stall current at full power, amps (spec sheet or measured). */
+    @JvmField var stallCurrentAmps = 9.2
+    /** Jam current floor, amps: above free-spin draw, so idle power (~0.33) never trips. */
+    @JvmField var jamMinAmps = 2.5
+    @JvmField var jamMs = 500.0
+    /** A JAM clears itself after this long (a retry), at most [jamMaxRetries] times until gamepad2 clear. */
+    @JvmField var jamCooldownMs = 2000.0
+    @JvmField var jamMaxRetries = 2
+    /**
+     * Hard cap behind the jam test: per-motor current held above this for [overcurrentMs] cuts
+     * power (OVERCURRENT) whatever the speed or power. Latches until release or gamepad2 clear.
      */
     @JvmField var overcurrentAmps = 7.0
     @JvmField var overcurrentMs = 1000.0
@@ -151,6 +168,12 @@ object ShooterConfig {
         Tunables.register("shooter.currentPhaseLeftMs", ::currentPhaseLeftMs)
         Tunables.register("shooter.currentPhaseRightMs", ::currentPhaseRightMs)
         Tunables.register("shooter.overspeedRpm", ::overspeedRpm)
+        Tunables.register("shooter.jamStallFraction", ::jamStallFraction)
+        Tunables.register("shooter.stallCurrentAmps", ::stallCurrentAmps)
+        Tunables.register("shooter.jamMinAmps", ::jamMinAmps)
+        Tunables.register("shooter.jamMs", ::jamMs)
+        Tunables.register("shooter.jamCooldownMs", ::jamCooldownMs)
+        Tunables.register("shooter.jamMaxRetries", ::jamMaxRetries)
         Tunables.register("shooter.overcurrentAmps", ::overcurrentAmps)
         Tunables.register("shooter.overcurrentMs", ::overcurrentMs)
         Tunables.register("shooter.stallMinPower", ::stallMinPower)
@@ -171,6 +194,18 @@ object ShooterConfig {
         Tunables.register("shooter.encoderOnLeft", ::encoderOnLeft)
         Tunables.register("shooter.encoderOnRight", ::encoderOnRight)
         Tunables.register("shooter.encoderReversed", ::encoderReversed)
+    }
+
+    /** Copies the jam settings into [into] (no allocation; called every loop). */
+    fun jamParams(into: ShooterGuard.JamParams) {
+        into.stallFraction = jamStallFraction
+        into.stallCurrentAmps = stallCurrentAmps
+        into.minAmps = jamMinAmps
+        into.sec = jamMs / 1000.0
+        into.rpm = stallRpm
+        into.minPower = stallMinPower
+        into.cooldownSec = jamCooldownMs / 1000.0
+        into.maxRetries = jamMaxRetries
     }
 
     /** Placeholder-aware table from the lut slots. Allocates: call at init or on a tuner apply. */
@@ -201,9 +236,12 @@ enum class ShotPreset { NEAR, FAR }
  *   [ShooterConfig.sensorDeadLoops] loops, or frozen near zero while powered ([DeadSensorDetector],
  *   an unplugged encoder). Open loop at a fixed power per preset ([OpenLoopPower]); readiness
  *   becomes time based. Latched until [reset].
- * - Overspeed, overcurrent, stall or reversed rotation ([ShooterGuard]): power 0,
- *   [Health.FAULT], until the shot request is released (idle does not hold it), the whole target
- *   drops to zero, [clearFault], or for a STALL [ShooterConfig.stallClearMs].
+ * - Overspeed, jam, overcurrent hard cap, stall or reversed rotation ([ShooterGuard]): power 0,
+ *   [Health.FAULT], SHOOTER_FAULT once, until the shot request is released (idle does not hold
+ *   it), the whole target drops to zero, [clearFault], for a STALL [ShooterConfig.stallClearMs],
+ *   or for a JAM [ShooterConfig.jamCooldownMs] up to [ShooterConfig.jamMaxRetries] times. The jam
+ *   test is power-relative and runs in open loop too, so a jam that dropped the shooter into the
+ *   dead-sensor fallback is still cut while a dead encoder at free-spin current keeps shooting.
  * - Low battery: idle capped at [ShooterConfig.lowBatteryIdleRpm]. Slow loops shed current reads.
  * - Speed is signed: a wheel spinning backwards never reads as ready.
  * - [forceManual]: gamepad2 open-loop mode (same as the sensor fallback). [disabled]: power 0.
@@ -231,6 +269,8 @@ class Shooter(
     private val leftCurrentThrottle = Throttle(0.1)
     private val rightCurrentThrottle = Throttle(0.1)
     private val fallbackSignal = FallbackSignal()
+    private val faultSignal = FaultSignal { Feedback.signal(FeedbackEvent.SHOOTER_FAULT) }
+    private val jamParams = ShooterGuard.JamParams()
     private var shotTable: ShotTable = ShooterConfig.buildShotTable()
 
     // Requests
@@ -330,8 +370,8 @@ class Shooter(
     fun resetShotCount() = shots.resetCount()
 
     /**
-     * Drop a latched fault without dropping the spin request (gamepad2 "retry"). A dead speed
-     * sensor is a mode, not a fault: it stays open loop until [reset].
+     * Drop a latched fault without dropping the spin request (gamepad2 "retry") and refill the
+     * jam retries. A dead speed sensor is a mode, not a fault: it stays open loop until [reset].
      */
     fun clearFault() = guard.clear()
 
@@ -367,6 +407,7 @@ class Shooter(
         leftCurrentThrottle.reset()
         rightCurrentThrottle.reset()
         fallbackSignal.reset()
+        faultSignal.reset()
         shotTable = ShooterConfig.buildShotTable()
         for (m in arrayOf(left, right)) {
             if (m == null) continue
@@ -397,7 +438,9 @@ class Shooter(
         // Current only when a feature needs it, throttled and staggered (not in the bulk packet),
         // and shed on slow loops.
         ampsSample = Double.NaN
-        if ((ShooterConfig.spinUpCurrentLimitAmps > 0.0 || ShooterConfig.overcurrentAmps > 0.0) && !Robot.shed.skipCurrent) {
+        val jamOn = ShooterConfig.jamStallFraction > 0.0 && ShooterConfig.stallCurrentAmps > 0.0 && ShooterConfig.jamMs > 0.0
+        val wantCurrent = ShooterConfig.spinUpCurrentLimitAmps > 0.0 || ShooterConfig.overcurrentAmps > 0.0 || jamOn
+        if (wantCurrent && !Robot.shed.skipCurrent) {
             val now = clock.seconds()
             leftCurrentThrottle.periodSec = ShooterConfig.currentPeriodMs / 1000.0
             leftCurrentThrottle.phaseSec = ShooterConfig.currentPhaseLeftMs / 1000.0
@@ -490,15 +533,21 @@ class Shooter(
             now, shotTargetRpm > 0.0, readiness.isReady, ShooterConfig.spinUpTimeoutMs / 1000.0,
         )
 
+        ShooterConfig.jamParams(jamParams)
         guard.update(
             now, targetRpm > 0.0, power, if (openLoop) Double.NaN else measuredRpm, ampsSample,
             ShooterConfig.overspeedRpm, ShooterConfig.overcurrentAmps, ShooterConfig.overcurrentMs / 1000.0,
             ShooterConfig.stallMinPower, ShooterConfig.stallRpm,
-            // Stall needs a speed reading; in open loop only overspeed/overcurrent can trip.
+            // Stall needs a trusted speed; in open loop only overspeed, jam and the hard cap trip.
             if (openLoop) 0.0 else ShooterConfig.stallMs / 1000.0,
             shotRequested = shotTargetRpm > 0.0,
             stallClearSec = ShooterConfig.stallClearMs / 1000.0,
+            // The jam test reads the raw encoder even in open loop: a working encoder under
+            // gamepad2 manual still vetoes a spin-up surge, a dead or jammed one reads ~0.
+            jamRpm = rawRpm,
+            jam = jamParams,
         )
+        faultSignal.update(guard.fault != ShooterFault.NONE)
         if (guard.fault != ShooterFault.NONE) {
             power = 0.0
             readiness.reset()

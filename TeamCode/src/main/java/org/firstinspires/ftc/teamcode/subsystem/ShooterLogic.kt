@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.subsystem
 
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.sign
 
 /**
@@ -171,7 +172,7 @@ class ShotDetector {
 }
 
 /** Why the shooter cut its own power. */
-enum class ShooterFault { NONE, OVERSPEED, OVERCURRENT, STALL, REVERSED }
+enum class ShooterFault { NONE, OVERSPEED, OVERCURRENT, JAM, STALL, REVERSED }
 
 /**
  * Shooter cutoffs. A fault latches (power must be 0) until the whole spin request goes to zero,
@@ -180,17 +181,45 @@ enum class ShooterFault { NONE, OVERSPEED, OVERCURRENT, STALL, REVERSED }
  * clears on its own `stallClearSec` after it latched (0 = never), so a transient jam retries.
  *
  * - Overspeed: measured above [overspeedRpm] (runaway sign or a broken law).
- * - Overcurrent: a current sample above [overcurrentAmps] for [overcurrentSec].
+ * - Jam ([JamParams]): power-relative stall test. Commanded at least [JamParams.minPower], the
+ *   encoder ([jamRpm], raw, NaN = unknown counts as slow) below [JamParams.rpm], and a per-motor
+ *   current sample at least `stallFraction x commandedPower x stallCurrentAmps` (and at least
+ *   [JamParams.minAmps]), held for
+ *   [JamParams.sec]. A NaN sample (throttled read skipped) holds the timer; a low sample resets
+ *   it. Works in open loop, where a jam and a dead encoder both read 0 rpm: a dead encoder draws
+ *   free-spin current (1-2 A), far under the stall line. Auto-clears after
+ *   [JamParams.cooldownSec] up to [JamParams.maxRetries] times; only [clear] (gamepad2) or a new
+ *   guard refills the retries, a shot release or zero request does not.
+ * - Overcurrent (hard cap): a current sample above [overcurrentAmps] for [overcurrentSec],
+ *   whatever the speed or power.
  * - Stall: commanded at least [stallMinPower] but measured below [stallRpm] for [stallSec]
  *   (jammed wheel, unplugged motor or dead encoder). A thrown belt shows up here too.
  * - Reversed: commanded at least [stallMinPower] but measured below -[stallRpm] for [stallSec]
  *   (motor direction or encoder sign configured wrong; the feed roller would run backwards).
- * Set any threshold to 0 or less to disable that check.
+ * Set any threshold to 0 or less to disable that check; `jam = null` disables the jam test.
  */
 class ShooterGuard {
+    /** Jam test settings. Any of [stallFraction], [stallCurrentAmps], [sec] <= 0 disables it. */
+    class JamParams {
+        var stallFraction = 0.0
+        var stallCurrentAmps = 0.0
+        /** Floor on the current line, so low (idle) power never trips on free-spin current. */
+        var minAmps = 0.0
+        var sec = 0.0
+        var rpm = 0.0
+        var minPower = 0.0
+        var cooldownSec = 0.0
+        var maxRetries = 0
+    }
+
     var fault: ShooterFault = ShooterFault.NONE
         private set
+
+    /** Jam auto-clears used since the last [clear]. */
+    var jamRetriesUsed: Int = 0
+        private set
     private var overCurrentSinceSec = Double.NaN
+    private var jamSinceSec = Double.NaN
     private var stallSinceSec = Double.NaN
     private var faultSinceSec = Double.NaN
     private var wasShotRequested = false
@@ -198,6 +227,7 @@ class ShooterGuard {
     /**
      * [spinRequested]: any nonzero target (shot or idle); the checks run while it is set.
      * [shotRequested]: a shot target; its release clears a latched fault.
+     * [jamRpm]: the raw encoder speed for the jam test, even in open loop (NaN = unknown).
      */
     fun update(
         nowSec: Double,
@@ -213,16 +243,27 @@ class ShooterGuard {
         stallSec: Double,
         shotRequested: Boolean = spinRequested,
         stallClearSec: Double = 0.0,
+        jamRpm: Double = measuredRpm,
+        jam: JamParams? = null,
     ): ShooterFault {
         val shotReleased = wasShotRequested && !shotRequested
         wasShotRequested = shotRequested
         if (!spinRequested || shotReleased) {
-            clear()
+            dropLatch()
             if (!spinRequested) return fault
         }
-        if (fault == ShooterFault.STALL && stallClearSec > 0.0 && nowSec - faultSinceSec >= stallClearSec) clear()
+        if (fault == ShooterFault.STALL && stallClearSec > 0.0 && nowSec - faultSinceSec >= stallClearSec) dropLatch()
+        if (fault == ShooterFault.JAM && jam != null && jam.cooldownSec > 0.0 && jamRetriesUsed < jam.maxRetries &&
+            nowSec - faultSinceSec >= jam.cooldownSec
+        ) {
+            jamRetriesUsed++
+            dropLatch()
+        }
         if (fault != ShooterFault.NONE) return fault
-        evaluate(nowSec, commandedPower, measuredRpm, ampsSample, overspeedRpm, overcurrentAmps, overcurrentSec, stallMinPower, stallRpm, stallSec)
+        evaluate(
+            nowSec, commandedPower, measuredRpm, ampsSample, overspeedRpm, overcurrentAmps, overcurrentSec,
+            stallMinPower, stallRpm, stallSec, jamRpm, jam,
+        )
         if (fault != ShooterFault.NONE) faultSinceSec = nowSec
         return fault
     }
@@ -238,10 +279,30 @@ class ShooterGuard {
         stallMinPower: Double,
         stallRpm: Double,
         stallSec: Double,
+        jamRpm: Double,
+        jam: JamParams?,
     ) {
         if (overspeedRpm > 0.0 && measuredRpm.isFinite() && abs(measuredRpm) > overspeedRpm) {
             fault = ShooterFault.OVERSPEED
             return
+        }
+
+        if (jam != null && jam.stallFraction > 0.0 && jam.stallCurrentAmps > 0.0 && jam.sec > 0.0) {
+            val armed = commandedPower.isFinite() && commandedPower > 0.0 && commandedPower >= jam.minPower &&
+                (!jamRpm.isFinite() || abs(jamRpm) < jam.rpm)
+            if (!armed) {
+                jamSinceSec = Double.NaN
+            } else if (ampsSample.isFinite()) {
+                if (ampsSample >= max(jam.minAmps, jam.stallFraction * commandedPower * jam.stallCurrentAmps)) {
+                    if (jamSinceSec.isNaN()) jamSinceSec = nowSec
+                    if (nowSec - jamSinceSec >= jam.sec) {
+                        fault = ShooterFault.JAM
+                        return
+                    }
+                } else {
+                    jamSinceSec = Double.NaN
+                }
+            }
         }
 
         if (overcurrentAmps > 0.0 && ampsSample.isFinite()) {
@@ -267,9 +328,16 @@ class ShooterGuard {
         }
     }
 
+    /** Drop any fault and refill the jam retries (gamepad2 "clear faults", opmode reset). */
     fun clear() {
+        dropLatch()
+        jamRetriesUsed = 0
+    }
+
+    private fun dropLatch() {
         fault = ShooterFault.NONE
         overCurrentSinceSec = Double.NaN
+        jamSinceSec = Double.NaN
         stallSinceSec = Double.NaN
         faultSinceSec = Double.NaN
     }
@@ -326,8 +394,8 @@ class VelocitySanity {
  * Encoder unplugged or broken: commanded at least [minPower] (last loop's applied power) while
  * the raw speed stays within [maxRpm] of zero (or NaN) for [deadSec]. Latches until [reset]. Keep
  * `deadSec` shorter than the stall time so the shooter falls back to open loop instead of cutting
- * power on a STALL. A jammed wheel (0 rpm while powered) reads the same and also lands here: it
- * runs open loop until the overcurrent cutoff (`shooter.overcurrentAmps`, on by default) cuts it.
+ * power on a STALL. A jammed wheel (0 rpm while powered) reads the same and also lands here; the
+ * guard's power-relative jam test ([ShooterGuard.JamParams]) tells them apart by current and cuts it.
  */
 class DeadSensorDetector {
     var isDead: Boolean = false

@@ -23,6 +23,7 @@ object FeedbackConfig {
 
     // Controller LED color per event
     @JvmField var intakeJamRgb = 0xFF0000
+    @JvmField var shooterFaultRgb = 0xFF0000
     @JvmField var autoEndRgb = 0xFFFFFF
     @JvmField var fallbackEngagedRgb = 0xFFA000
     @JvmField var lowBatteryRgb = 0xFF6000
@@ -36,6 +37,7 @@ object FeedbackConfig {
 
     // Minimum seconds between two plays of the same event
     @JvmField var intakeJamCooldownSec = 3.0
+    @JvmField var shooterFaultCooldownSec = 3.0
     @JvmField var autoEndCooldownSec = 0.0
     @JvmField var fallbackEngagedCooldownSec = 5.0
     @JvmField var lowBatteryCooldownSec = 30.0

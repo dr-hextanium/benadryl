@@ -54,6 +54,20 @@ class FallbackSignal {
     }
 }
 
+/** Calls [emit] once per rising edge of a fault (not every loop while it stays latched). */
+class FaultSignal(private val emit: () -> Unit) {
+    private var faulted = false
+
+    fun update(isFaulted: Boolean) {
+        if (isFaulted && !faulted) emit()
+        faulted = isFaulted
+    }
+
+    fun reset() {
+        faulted = false
+    }
+}
+
 /**
  * Time-based rate limiter for expensive reads (motor current, Limelight). [phaseSec] staggers
  * several throttles with the same period so two expensive reads never land in the same loop.

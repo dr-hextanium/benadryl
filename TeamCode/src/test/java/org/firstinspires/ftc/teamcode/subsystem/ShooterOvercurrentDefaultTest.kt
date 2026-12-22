@@ -6,8 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The overcurrent cutoff is on by default, so a jammed flywheel (0 rpm, high current) is cut while
- * a dead encoder (0 rpm, normal current) keeps running open loop (DEGRADED). Runs the same
+ * The jam cutoff and the overcurrent hard cap are on by default, so a jammed flywheel (0 rpm, high
+ * current) is cut while a dead encoder (0 rpm, normal current) keeps running open loop (DEGRADED). Runs the same
  * detector and guard sequence as Shooter.update with the shipped [ShooterConfig] defaults and the
  * throttled current samples (NaN between samples).
  */
@@ -15,6 +15,7 @@ class ShooterOvercurrentDefaultTest {
     private class Sim {
         val dead = DeadSensorDetector()
         val guard = ShooterGuard()
+        val jam = ShooterGuard.JamParams().also { ShooterConfig.jamParams(it) }
         var power = 0.8
         var openLoop = false
 
@@ -31,6 +32,7 @@ class ShooterOvercurrentDefaultTest {
                 ShooterConfig.stallMinPower, ShooterConfig.stallRpm,
                 if (openLoop) 0.0 else ShooterConfig.stallMs / 1000.0,
                 shotRequested = true, stallClearSec = ShooterConfig.stallClearMs / 1000.0,
+                jamRpm = 0.0, jam = jam,
             )
             if (fault != ShooterFault.NONE) power = 0.0
             return fault
@@ -54,11 +56,10 @@ class ShooterOvercurrentDefaultTest {
         assertEquals(1000.0, ShooterConfig.overcurrentMs, 0.0)
     }
 
-    @Test fun jammedFlywheelIsCutByOvercurrent() {
+    @Test fun jammedFlywheelIsCut() {
         val sim = Sim()
-        assertEquals(ShooterFault.NONE, sim.run(0.9, 9.0))
-        assertTrue("falls back to open loop first", sim.openLoop)
-        assertEquals(ShooterFault.OVERCURRENT, sim.run(1.2, 9.0))
+        assertEquals(ShooterFault.NONE, sim.run(0.4, 9.0))
+        assertEquals(ShooterFault.JAM, sim.run(1.2, 9.0))
         assertEquals(0.0, sim.power, 0.0)
     }
 
