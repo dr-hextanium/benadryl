@@ -205,6 +205,64 @@ object FieldMap {
         Rect(it.footprint.xMin - margin, it.footprint.xMax + margin, it.footprint.yMin - margin, it.footprint.yMax + margin)
     }
 
+    // ---- POLLEN pickup spots on our half (AUTO). Element centers, red-authored; robot poses for
+    // them live in auto.AutoPaths. Spacing and spill extents are INFERRED, see docs/AUTO.md. ----
+
+    /** POLLEN diameter (manual 9.8). */
+    const val POLLEN_DIAMETER_IN = 2.8
+
+    /** NECTAR diameter (manual 9.8). */
+    const val NECTAR_DIAMETER_IN = 3.6
+
+    private const val POLLEN_R = POLLEN_DIAMETER_IN / 2.0
+
+    /**
+     * The 4 GARDEN POLLEN: in a line against the audience wall, starting in the corner nearest the
+     * ALLIANCE AREA (10.3.1.A.ii, iii). Touching spacing is INFERRED (no spacing in the manual).
+     */
+    private val redGardenPollen: List<Vec3> = List(4) { i ->
+        Vec3(Field.WALL_INNER_MIN + POLLEN_R + i * POLLEN_DIAMETER_IN, Field.WALL_INNER_MIN + POLLEN_R, POLLEN_R)
+    }
+
+    fun gardenPollen(alliance: Alliance): List<Vec3> = redGardenPollen.map { forAlliancePoint(alliance, it) }
+
+    /**
+     * Tiles where [role]'s CELL contents land after it tips DOWN (G409 note: they spill out of the
+     * down CELL onto the TILES). INFERRED: the CELL's x span, from the down opening (21.3 in off the
+     * pivot line) out 22 in toward its wall; POLLEN roll, so expect some outside it. For red,
+     * START_UP spills on our first TIP (audience side), START_DOWN on the second (far side).
+     */
+    fun spillZone(alliance: Alliance, role: CellRole): Rect {
+        val near = if (role == CellRole.START_UP) 50.7 else Field.SIZE_IN - 50.7
+        val red = if (role == CellRole.START_UP) {
+            Rect(RED_HIVE_X - OPENING_HALF_WIDTH, RED_HIVE_X + OPENING_HALF_WIDTH, near - SPILL_REACH_IN, near)
+        } else {
+            Rect(RED_HIVE_X - OPENING_HALF_WIDTH, RED_HIVE_X + OPENING_HALF_WIDTH, near, near + SPILL_REACH_IN)
+        }
+        return forAlliance(alliance, red)
+    }
+
+    /** How far out from the down opening spilled elements are expected to land (in). INFERRED. */
+    const val SPILL_REACH_IN = 22.0
+
+    /**
+     * A no-show partner's 4 preloads, placed in our LOADING ZONE (10.3.1). Exact spots are up to
+     * field staff; INFERRED as a line down the middle of the zone.
+     */
+    private val redLoadingZonePreloads: List<Vec3> = List(4) { i ->
+        Vec3(redLoadingZone.centerX, 101.0 + i * 4.5, POLLEN_R)
+    }
+
+    fun loadingZonePreloads(alliance: Alliance): List<Vec3> = redLoadingZonePreloads.map { forAlliancePoint(alliance, it) }
+
+    /**
+     * FLOWER bottom retrieval openings on our half (3.55 in tall, G418: remove from the bottom only).
+     * Listed for completeness; AUTO does not use them (docs/AUTO.md: the Depollinator sits ahead of
+     * the intake and the FLOWER keep-out keeps the intake away).
+     */
+    fun flowerRetrieval(alliance: Alliance): List<Vec3> =
+        flowers.filter { it.half == alliance }.map { Vec3(it.ring.x, it.ring.y, POLLEN_R) }
+
     // ---- alliance half (G402) ----
 
     /** True if x is strictly on [alliance]'s half: red x < 72, blue x > 72. */

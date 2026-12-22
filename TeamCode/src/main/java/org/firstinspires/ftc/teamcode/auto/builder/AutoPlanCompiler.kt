@@ -3,7 +3,6 @@ package org.firstinspires.ftc.teamcode.auto.builder
 import com.arcrobotics.ftclib.command.Command
 import com.arcrobotics.ftclib.command.CommandBase
 import com.arcrobotics.ftclib.command.SequentialCommandGroup
-import com.arcrobotics.ftclib.command.WaitCommand
 import org.firstinspires.ftc.teamcode.core.Alliance
 
 /** Everything a step runner needs besides the step itself. [elapsed] is seconds since auto start. */
@@ -35,10 +34,10 @@ object AutoPlanCompiler {
         parkReserveSec: Double = StepTimes.parkReserveSec,
     ): SequentialCommandGroup {
         val plan = SequentialCommandGroup()
-        if (config.startDelaySec > 0.0) plan.addCommands(waitSec(config.startDelaySec))
+        if (config.startDelaySec > 0.0) plan.addCommands(MatchWait(config.startDelaySec, ctx.elapsed))
 
         val main = config.steps.filter { it != AutoStep.Park }.map { step ->
-            if (step is AutoStep.Wait) waitSec(step.sec) else runner.commandFor(step, ctx)
+            if (step is AutoStep.Wait) MatchWait(step.sec, ctx.elapsed) else runner.commandFor(step, ctx)
         }
 
         if (config.hasPark) {
@@ -52,8 +51,20 @@ object AutoPlanCompiler {
         }
         return plan
     }
+}
 
-    private fun waitSec(sec: Double): Command = WaitCommand(Math.round(sec * 1000.0))
+/**
+ * Waits [sec] on the match clock ([elapsed], the same clock as the watchdog and the step
+ * deadlines), so a plan runs identically on the robot and in the offline simulator.
+ */
+class MatchWait(private val sec: Double, private val elapsed: () -> Double) : CommandBase() {
+    private var endSec = Double.NaN
+
+    override fun initialize() {
+        endSec = elapsed() + sec
+    }
+
+    override fun isFinished(): Boolean = elapsed() >= endSec
 }
 
 /**

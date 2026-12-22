@@ -10,7 +10,7 @@ class ConfigCodecTest {
         AutoStep.Wait(1.5),
         AutoStep.ScorePreload(HiveTarget.NEAR_CELL),
         AutoStep.Leave,
-        AutoStep.Collect(PickupSpot.SPIKE_2),
+        AutoStep.Collect(PickupSpot.SPILL_FIRST_TIP),
         AutoStep.TipHive(HiveTarget.FAR_CELL),
         AutoStep.Park,
     )
@@ -47,13 +47,24 @@ class ConfigCodecTest {
 
     @Test
     fun missingKeysFallBackToDefaults() {
-        val decoded = ConfigCodec.decode("""{"preset": "MAX_TIPS"}""")
+        val decoded = ConfigCodec.decode("""{"preset": "GARDEN_LZ_CYCLE"}""")
         val default = AutoConfig()
         assertEquals(Alliance.RED, decoded.alliance)
         assertEquals(default.startPosition, decoded.config.startPosition)
         assertEquals(0.0, decoded.config.startDelaySec, 0.0)
-        assertEquals(Presets.maxTips(), decoded.config.steps)
+        assertEquals(Presets.gardenLzCycle(), decoded.config.steps)
         assertTrue(decoded.warnings.isNotEmpty())
+    }
+
+    @Test
+    fun retiredPresetAndSpotNamesFallBackWithWarnings() {
+        val decoded = ConfigCodec.decode(
+            """{"version":1,"preset":"MAX_TIPS","steps":[{"type":"Collect","spot":"SPIKE_1"}]}""",
+        )
+        assertEquals(AutoConfig().preset, decoded.config.preset)
+        assertEquals(listOf(AutoStep.Collect(PickupSpot.GARDEN)), decoded.config.steps)
+        assertTrue(decoded.warnings.any { "MAX_TIPS" in it })
+        assertTrue(decoded.warnings.any { "SPIKE_1" in it })
     }
 
     @Test

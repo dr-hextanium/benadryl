@@ -42,6 +42,7 @@ fun autoHiveTracker(alliance: Alliance): HiveTracker = HiveTracker(
     HiveTracker.Config().apply {
         countMayFlip = true
         countFlipDelaySec = AutoTiming.countFlipDelaySec
+        firstTipShots = AutoTiming.firstTipShots
     },
 )
 
@@ -51,7 +52,7 @@ fun autoHiveTracker(alliance: Alliance): HiveTracker = HiveTracker(
  *
  * - Leave: drive straight off the start wall; done as soon as the footprint clears every wall.
  * - ScorePreload / TipHive: spin up early, drive to the shooting pose for the CELL the tracker
- *   believes is up, aim the turret, feed until N shots are counted or time runs out, then wait
+ *   believes is up ([ShotEnvelope]; no pose in the envelope aborts the step unlaunched), aim the turret, feed until N shots are counted or time runs out, then wait
  *   briefly for the tracker to confirm the TIP. Never launches without a valid aim solution.
  * - Collect: intake on, drive to the approach pose, then slowly onto the pickup pose.
  * - Park: into our LOADING ZONE, not touching the wall; done as soon as that holds. Its deadline
@@ -66,6 +67,9 @@ class PedroStepRunner(
     private val log: (String) -> Unit,
     private val aim: AimSolver = AimSolver(),
 ) : AutoStepRunner {
+    /** Software count of POLLEN on board (no ball sensor); gates Collect for G407. */
+    val held = HeldEstimate()
+
     override fun commandFor(step: AutoStep, ctx: AutoContext): Command {
         val planner = AutoPlanner(ctx.alliance)
         return when (step) {
@@ -104,6 +108,7 @@ class PedroStepRunner(
         val f = m.follower ?: return noDrive(label)
         val intake = m.intake
         val phases = listOf(
+            held.collectGate(label),
             RunOnce(intake) { intake.intake() },
             DriveTo(
                 "$label approach", f, planner, { AutoTargets.collectApproach(ctx.alliance, spot) },
@@ -114,7 +119,10 @@ class PedroStepRunner(
                 { AutoTiming.collectMaxPower }, clock, null, m.drive,
             ),
         )
-        return step(label, { StepTimes.collectTimeoutSec }, phases) { intake.stop() }
+        return step(label, { StepTimes.collectTimeoutSec }, phases) {
+            intake.stop()
+            held.afterCollect(phases.first() as HeldEstimate.Gate)
+        }
     }
 
     private fun shoot(label: String, planner: AutoPlanner, ctx: AutoContext, target: HiveTarget, shots: Int): Command {
@@ -130,7 +138,9 @@ class PedroStepRunner(
             ShootPhase(f, m, tracker, aim, shots, clock),
             ConfirmTip(tracker, clock, log, label),
         )
+        val feed = phases[2] as ShootPhase
         return step(label, { StepTimes.shootTimeoutSec }, phases) {
+            held.afterShoot(feed.shotsCounted, feed.ranDry)
             m.feeder.close()
             shooter.stopShot()
             m.turret.requestedMode = TurretMode.FIXED
@@ -156,7 +166,7 @@ class PedroStepRunner(
     }
 
     private fun predictedDistance(alliance: Alliance, role: CellRole): Double =
-        aim.solve(AutoTargets.shoot(alliance, role), FieldMap.cellOpening(alliance, role)).distanceIn
+        AutoTargets.shoot(alliance, role)?.let { aim.solve(it, FieldMap.cellOpening(alliance, role)).distanceIn } ?: Double.NaN
 
     private fun step(
         label: String,
@@ -180,7 +190,10 @@ fun shotsToFire(requested: Int, tracker: HiveTracker): Int =
     minOf(requested, maxOf(0, tracker.shotThreshold - tracker.shotsInCell)).coerceAtLeast(0)
 
 /**
- * Aim at the CELL that is up when the phase starts and feed until [shotsToFire] shots are counted. Each counted shot is reported to the
+ * Aim at the CELL that is up when the phase starts and feed until [shotsToFire] shots are counted,
+ * or until the gate has been open [AutoTiming.dryFeedSec] with no shot ([DryFeedWatch]): there is
+ * no ball sensor, so a short load (a GARDEN or spill pickup that got fewer than planned) would
+ * otherwise burn the whole feed deadline. Each counted shot is reported to the
  * [HiveTracker]. Feeds only while the aim solution is valid (pose trusted, right side of the
  * opening, in range, turret reachable), the turret is on target and the robot is still; the
  * [Feeder] adds the flywheel speed interlock. Ends on the shot count; the step deadline covers
@@ -198,6 +211,7 @@ class ShootPhase(
         private set
 
     private val solution = AimSolution()
+    private val dryFeed = DryFeedWatch()
     private var counted = 0
     private var target = 0
     private var lastShotCount = 0
@@ -213,6 +227,7 @@ class ShootPhase(
         // Latched: the tracker may flip mid-feed once a TIP is counted; never swing to the other CELL.
         cell = tracker.upCell
         target = shotsToFire(shots, tracker)
+        dryFeed.reset(clock.seconds())
         abortReason = when {
             m.shooter.health.unusable() -> "shooter ${m.shooter.health}"
             m.feeder.health.unusable() -> "feeder ${m.feeder.health}"
@@ -226,7 +241,8 @@ class ShootPhase(
         if (abortReason != null) return
         val h = follower.headingRad
         aim.solve(follower.x, follower.y, h, cell, solution)
-        val valid = follower.poseValid && solution.valid
+        // Never launch outside the shot envelope: there the ball cannot arrive descending.
+        val valid = follower.poseValid && solution.valid && ShotEnvelope.contains(follower.x, follower.y, cell)
         m.turret.aimAt(Math.toDegrees(solution.fieldRad), Math.toDegrees(h), valid)
         m.shooter.spinForDistance(if (valid) solution.distanceIn else Double.NaN, ShotPreset.NEAR)
 
@@ -236,14 +252,22 @@ class ShootPhase(
 
         val count = m.shooter.shotCount
         val now = clock.seconds()
+        val shot = lastShotCount < count
         while (lastShotCount < count) {
             lastShotCount++
             counted++
             tracker.onShotLanded(now)
         }
+        dryFeed.update(now, m.feeder.isOpen, shot, AutoTiming.dryFeedSec)
     }
 
-    override fun isFinished(): Boolean = abortReason != null || counted >= target
+    /** Shots counted by this phase so far. */
+    val shotsCounted: Int get() = counted
+
+    /** True once the gate stayed open with no shot for [AutoTiming.dryFeedSec]: the robot is empty. */
+    val ranDry: Boolean get() = dryFeed.dry
+
+    override fun isFinished(): Boolean = abortReason != null || counted >= target || dryFeed.dry
 
     override fun end(interrupted: Boolean) {
         m.feeder.close()

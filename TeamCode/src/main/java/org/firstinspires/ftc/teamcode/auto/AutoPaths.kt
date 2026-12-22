@@ -18,71 +18,82 @@ import org.firstinspires.ftc.teamcode.core.Tunables
  */
 @Configurable
 object AutoPaths {
-    // ---- Start: audience wall (red half). Touching the audience wall, 18 in start size. ----
-    @JvmField var audStartX = 60.0
-    @JvmField var audStartY = 10.47
+    // ---- Start, audience half (red frame): optimizer pick (docs/AUTO.md). Red side wall, below
+    // FLOWER F3, clear of the GARDEN; the T1-T3 default. 18 in start cube touching the wall. ----
+    @JvmField var audStartX = 10.47
+    @JvmField var audStartY = 20.47
     @JvmField var audStartHeadingDeg = 90.0
 
-    /** LEAVE from the audience start: straight off the wall, heading kept (no turn near x = 72). */
-    @JvmField var audLeaveX = 60.0
-    @JvmField var audLeaveY = 26.0
+    /** LEAVE from the audience start: 14 in straight off the wall, heading kept. */
+    @JvmField var audLeaveX = 24.47
+    @JvmField var audLeaveY = 20.47
     @JvmField var audLeaveHeadingDeg = 90.0
 
-    // ---- Start: far wall (red half). x clears FLOWER F1 (x <= 51.5) and keeps SideGuard margin. ----
-    /**
-     * Legal window is tight: x >= 60.5 clears F1 (18 in start size), x <= 61 keeps the 2 in SideGuard
-     * margin. FieldMap.start uses 62, which is legal but inside the SideGuard margin.
-     */
-    @JvmField var farStartX = 60.75
+    // ---- Start, far half (red frame): optimizer pick. Far wall between the red corner and FLOWER
+    // F1, right above the LOADING ZONE; the T0 default (LEAVE + PARK in under 1 s of driving). ----
+    @JvmField var farStartX = 14.47
     @JvmField var farStartY = 133.53
     @JvmField var farStartHeadingDeg = 270.0
 
-    @JvmField var farLeaveX = 60.0
-    @JvmField var farLeaveY = 118.0
+    @JvmField var farLeaveX = 14.47
+    @JvmField var farLeaveY = 119.53
     @JvmField var farLeaveHeadingDeg = 270.0
 
-    // ---- Shooting poses, one per CELL (by match-start role). Must aim (AimSolver OK). ----
-    /** Red START_UP CELL faces the audience (-y): shoot from below y 56, west of the HIVE feet. */
-    @JvmField var shootStartUpX = 40.0
-    @JvmField var shootStartUpY = 32.0
-    @JvmField var shootStartUpHeadingDeg = 90.0
-
-    /** Red START_DOWN CELL faces the far wall (+y). */
-    @JvmField var shootStartDownX = 40.0
-    @JvmField var shootStartDownY = 112.0
-    @JvmField var shootStartDownHeadingDeg = 270.0
+    // ---- Shot envelope (shooter model: fixed 58 deg launch, 13.8 in exit, 4000 rpm max). ----
+    /**
+     * Horizontal distance (in) from the up-CELL opening center to shoot from. The ball only arrives
+     * descending into the CELL between about 74 and 150 in; 95 is mid-envelope, robust to slip.
+     * Shooting poses are searched ([ShotEnvelope]), never hand-placed.
+     */
+    @JvmField var shotDistanceIn = 95.0
+    /** Hard envelope enforced by the planner, the shoot phase and the simulator (in). */
+    @JvmField var shotDistanceMinIn = 80.0
+    @JvmField var shotDistanceMaxIn = 130.0
 
     // ---- Collect: approach pose, then a slow drive to the pickup pose with the intake on. ----
+    // Element positions: field.FieldMap (gardenPollen, spillZone, loadingZonePreloads).
+
+    /**
+     * GARDEN: face the audience wall over the POLLEN row (x 1.5 to 12.7). x 10.6 is as far into the
+     * corner as the 18 in envelope allows; the intake (13.6 in wide) then spans x 3.8 to 17.4.
+     * y 14.5: the front standoffs (13 in ahead of center) stop at the wall. The approach is clear
+     * of the walls and of FLOWER F3 for the turn to face the wall.
+     */
     @JvmField var gardenApproachX = 20.0
     @JvmField var gardenApproachY = 26.0
-    @JvmField var gardenPickupX = 16.0
-    @JvmField var gardenPickupY = 14.0
+    @JvmField var gardenPickupX = 10.6
+    @JvmField var gardenPickupY = 14.5
     @JvmField var gardenHeadingDeg = 270.0
 
+    /** LOADING ZONE: a no-show partner's preloads. Facing the red wall. */
     @JvmField var loadingApproachX = 30.0
     @JvmField var loadingApproachY = 108.0
     @JvmField var loadingPickupX = 16.0
     @JvmField var loadingPickupY = 108.0
     @JvmField var loadingHeadingDeg = 180.0
 
-    /** Spike spots are PLACEHOLDERS until the field drawings are final. */
-    @JvmField var spike1ApproachX = 30.0
-    @JvmField var spike1ApproachY = 36.0
-    @JvmField var spike1PickupX = 24.0
-    @JvmField var spike1PickupY = 36.0
-    @JvmField var spike1HeadingDeg = 180.0
+    /**
+     * Spill of our first TIP (START_UP CELL, audience side for red): sweep toward the HIVE from
+     * below. x 56 keeps the envelope 2 in off the center line; y 38 stops the real front (13 in
+     * ahead of center, 1 in past the planner envelope) 1.5 in short of the feet. The approach
+     * waits outside the landing zone (G409: never under a tipping CELL).
+     */
+    @JvmField var spillFirstApproachX = 56.0
+    @JvmField var spillFirstApproachY = 14.0
+    @JvmField var spillFirstPickupX = 56.0
+    @JvmField var spillFirstPickupY = 38.0
+    @JvmField var spillFirstHeadingDeg = 90.0
 
-    @JvmField var spike2ApproachX = 30.0
-    @JvmField var spike2ApproachY = 72.0
-    @JvmField var spike2PickupX = 22.0
-    @JvmField var spike2PickupY = 72.0
-    @JvmField var spike2HeadingDeg = 180.0
-
-    @JvmField var spike3ApproachX = 30.0
-    @JvmField var spike3ApproachY = 90.0
-    @JvmField var spike3PickupX = 22.0
-    @JvmField var spike3PickupY = 90.0
-    @JvmField var spike3HeadingDeg = 180.0
+    /**
+     * Spill of our second TIP (START_DOWN CELL, far side for red): the mirror sweep from above. The
+     * approach stays at y 122 (FLOWER F1's keep-out starts at 124.6), inside the outer edge of the
+     * landing zone, so only sweep it once that spill has landed.
+     */
+    @JvmField var spillSecondApproachX = 56.0
+    @JvmField var spillSecondApproachY = 122.0
+    @JvmField var spillSecondPickupX = 56.0
+    @JvmField var spillSecondPickupY = 106.0
+    @JvmField var spillSecondHeadingDeg = 270.0
 
     // ---- PARK: partially in our LOADING ZONE (x 1.9 to 12.9, y 95.9 to 118.6), NOT touching the wall,
     // so LEAVE still counts (GAME.md 5.1). Heading 90 puts the 18 in side across x: edge at x = 6. ----
@@ -103,21 +114,19 @@ object AutoPaths {
             "audLeaveX" to ::audLeaveX, "audLeaveY" to ::audLeaveY, "audLeaveHeadingDeg" to ::audLeaveHeadingDeg,
             "farStartX" to ::farStartX, "farStartY" to ::farStartY, "farStartHeadingDeg" to ::farStartHeadingDeg,
             "farLeaveX" to ::farLeaveX, "farLeaveY" to ::farLeaveY, "farLeaveHeadingDeg" to ::farLeaveHeadingDeg,
-            "shootStartUpX" to ::shootStartUpX, "shootStartUpY" to ::shootStartUpY,
-            "shootStartUpHeadingDeg" to ::shootStartUpHeadingDeg,
-            "shootStartDownX" to ::shootStartDownX, "shootStartDownY" to ::shootStartDownY,
-            "shootStartDownHeadingDeg" to ::shootStartDownHeadingDeg,
+            "shotDistanceIn" to ::shotDistanceIn, "shotDistanceMinIn" to ::shotDistanceMinIn,
+            "shotDistanceMaxIn" to ::shotDistanceMaxIn,
             "gardenApproachX" to ::gardenApproachX, "gardenApproachY" to ::gardenApproachY,
             "gardenPickupX" to ::gardenPickupX, "gardenPickupY" to ::gardenPickupY, "gardenHeadingDeg" to ::gardenHeadingDeg,
             "loadingApproachX" to ::loadingApproachX, "loadingApproachY" to ::loadingApproachY,
             "loadingPickupX" to ::loadingPickupX, "loadingPickupY" to ::loadingPickupY,
             "loadingHeadingDeg" to ::loadingHeadingDeg,
-            "spike1ApproachX" to ::spike1ApproachX, "spike1ApproachY" to ::spike1ApproachY,
-            "spike1PickupX" to ::spike1PickupX, "spike1PickupY" to ::spike1PickupY, "spike1HeadingDeg" to ::spike1HeadingDeg,
-            "spike2ApproachX" to ::spike2ApproachX, "spike2ApproachY" to ::spike2ApproachY,
-            "spike2PickupX" to ::spike2PickupX, "spike2PickupY" to ::spike2PickupY, "spike2HeadingDeg" to ::spike2HeadingDeg,
-            "spike3ApproachX" to ::spike3ApproachX, "spike3ApproachY" to ::spike3ApproachY,
-            "spike3PickupX" to ::spike3PickupX, "spike3PickupY" to ::spike3PickupY, "spike3HeadingDeg" to ::spike3HeadingDeg,
+            "spillFirstApproachX" to ::spillFirstApproachX, "spillFirstApproachY" to ::spillFirstApproachY,
+            "spillFirstPickupX" to ::spillFirstPickupX, "spillFirstPickupY" to ::spillFirstPickupY,
+            "spillFirstHeadingDeg" to ::spillFirstHeadingDeg,
+            "spillSecondApproachX" to ::spillSecondApproachX, "spillSecondApproachY" to ::spillSecondApproachY,
+            "spillSecondPickupX" to ::spillSecondPickupX, "spillSecondPickupY" to ::spillSecondPickupY,
+            "spillSecondHeadingDeg" to ::spillSecondHeadingDeg,
             "parkX" to ::parkX, "parkY" to ::parkY, "parkHeadingDeg" to ::parkHeadingDeg,
             "hubAudX" to ::hubAudX, "hubAudY" to ::hubAudY, "hubFarX" to ::hubFarX, "hubFarY" to ::hubFarY,
         ).forEach { (name, prop) -> Tunables.register("auto.$name", prop) }
@@ -136,6 +145,15 @@ object AutoTiming {
     // Shots
     @JvmField var preloadShots = 4
     @JvmField var tipShots = 4
+    /**
+     * Shots the AUTO HiveTracker expects to TIP the starting CELL (3 NECTAR preloaded). Shots are
+     * counted fired, not made, so this is the shots launched before the CELL is treated as tipping.
+     * 4 (every preload) beats 3: TIP chance about 0.79 vs 0.53 at an 85 percent make rate, and
+     * fewer later launches at a CELL the tracker wrongly believes is up (docs/AUTO.md).
+     */
+    @JvmField var firstTipShots = 4
+    /** End a feed once the gate has been open this long with no shot: the robot is empty (s). */
+    @JvmField var dryFeedSec = 0.8
     /** Feed only below this robot speed (in/s) and turn rate (deg/s). */
     @JvmField var shootMaxSpeedInPerSec = 3.0
     @JvmField var shootMaxTurnDegPerSec = 20.0
@@ -185,5 +203,7 @@ object AutoTiming {
         ).forEach { (name, prop) -> Tunables.register("autoTiming.$name", prop) }
         Tunables.register("autoTiming.preloadShots", ::preloadShots)
         Tunables.register("autoTiming.tipShots", ::tipShots)
+        Tunables.register("autoTiming.firstTipShots", ::firstTipShots)
+        Tunables.register("autoTiming.dryFeedSec", ::dryFeedSec)
     }
 }

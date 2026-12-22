@@ -1,6 +1,9 @@
 package org.firstinspires.ftc.teamcode.auto.builder
 
 import com.bylazar.configurables.annotations.Configurable
+import org.firstinspires.ftc.teamcode.core.Alliance
+import org.firstinspires.ftc.teamcode.core.Tunables
+import org.firstinspires.ftc.teamcode.field.FieldSide
 
 /**
  * Pure model for the driver-station auto builder. No SDK imports (only the Panels annotation), so
@@ -10,10 +13,25 @@ import com.bylazar.configurables.annotations.Configurable
  * chosen in the menu and applied by the step runner (180 degree rotation), never baked into the steps.
  */
 
-/** Placeholder start tiles until the field drawings are final. */
+/**
+ * Start spot by ABSOLUTE field side, as the drive team sees it. The exact pose of each is an
+ * AutoPaths tunable (auto.audStart*, auto.farStart*), defaulted to the optimizer result in
+ * docs/AUTO.md. Names are persisted by ConfigCodec: append, never rename.
+ */
 enum class StartPosition(val label: String) {
-    NEAR_WALL_AUDIENCE("Wall, audience side"),
-    NEAR_WALL_FAR("Wall, far side"),
+    NEAR_WALL_AUDIENCE("Audience half"),
+    NEAR_WALL_FAR("Far half");
+
+    companion object {
+        /**
+         * The absolute start for a side given in the RED frame. Blue is the 180 degree rotation, so
+         * red's audience half is blue's far half (GAME.md 3.2).
+         */
+        fun forAlliance(alliance: Alliance, redFrameSide: FieldSide): StartPosition {
+            val audience = (redFrameSide == FieldSide.AUDIENCE) == (alliance == Alliance.RED)
+            return if (audience) NEAR_WALL_AUDIENCE else NEAR_WALL_FAR
+        }
+    }
 }
 
 enum class HiveTarget(val label: String) {
@@ -22,22 +40,64 @@ enum class HiveTarget(val label: String) {
     FAR_CELL("Far cell"),
 }
 
-/** Placeholder POLLEN pickup spots. */
+/**
+ * POLLEN pickup spots on our half (field.FieldMap holds where the elements are; AutoPaths holds
+ * the robot poses). FLOWER bottoms are not offered: see docs/AUTO.md "Pickup spots".
+ */
 enum class PickupSpot(val label: String) {
+    /** Our GARDEN: 4 POLLEN against the audience wall in our corner (red frame). */
     GARDEN("Garden"),
-    LOADING_ZONE("Loading zone"),
-    SPIKE_1("Spike 1"),
-    SPIKE_2("Spike 2"),
-    SPIKE_3("Spike 3"),
+
+    /** Our LOADING ZONE: a no-show partner's 4 preloads sit here. Usually empty. */
+    LOADING_ZONE("LZ no-show preloads"),
+
+    /** Tiles below our START_UP CELL: what it spills on our first TIP (POLLEN and 3 NECTAR). */
+    SPILL_FIRST_TIP("Spill, 1st tip"),
+
+    /** Tiles below our START_DOWN CELL: what it spills on our second TIP. */
+    SPILL_SECOND_TIP("Spill, 2nd tip"),
 }
 
-enum class Preset(val label: String) {
-    LEAVE_ONLY("Leave only"),
-    LEAVE_PARK("Leave + park"),
-    PRELOAD_TIP_PARK("Preload tip + park"),
-    MAX_TIPS("Max tips"),
-    DELAY_PARK("Delay + park"),
-    CUSTOM("Custom"),
+/**
+ * Ready-made plans, in increasing ability (tier). [redStartSide] is the optimized start side in
+ * the RED frame (docs/AUTO.md); [defaultStart] turns it into the absolute side for an alliance.
+ * [needsTuning] presets are flagged on the driver station until [AutoTuning.advancedAutosTuned].
+ * Names are persisted by ConfigCodec: append, never rename.
+ */
+enum class Preset(
+    val label: String,
+    val redStartSide: FieldSide?,
+    val needsTuning: Boolean = false,
+) {
+    LEAVE_ONLY("Leave only", FieldSide.FAR),
+    LEAVE_PARK("T0 Leave + park", FieldSide.FAR),
+    PRELOAD_TIP_PARK("T1 Preload tip + park", FieldSide.AUDIENCE),
+    DELAY_PARK("T0 Delay + park", FieldSide.FAR),
+    GARDEN_TIP_PARK("T2 Tip + garden + park", FieldSide.AUDIENCE, needsTuning = true),
+    GARDEN_LZ_CYCLE("T3 Tip + garden + LZ", FieldSide.AUDIENCE, needsTuning = true),
+    DELAY_TIP_PARK("T1 Delay + tip + park", FieldSide.AUDIENCE),
+    CUSTOM("Custom", null);
+
+    /** Optimized absolute start for [alliance], or null for CUSTOM (keep what is set). */
+    fun defaultStart(alliance: Alliance): StartPosition? =
+        redStartSide?.let { StartPosition.forAlliance(alliance, it) }
+
+    /** True while this preset still waits on field tuning (shown as NEEDS TUNING). */
+    val awaitingTuning: Boolean get() = needsTuning && !AutoTuning.advancedAutosTuned
+}
+
+/**
+ * Field-test sign-off for the presets marked [Preset.needsTuning] (T2, T3): GARDEN and spill
+ * pickups, the far-CELL shot and the cycle times in docs/AUTO.md. Set `auto.advancedTuned` true
+ * (Panels or tuning.json) once they have been run on a real field.
+ */
+@Configurable
+object AutoTuning {
+    @JvmField var advancedAutosTuned = false
+
+    init {
+        Tunables.register("auto.advancedTuned", ::advancedAutosTuned)
+    }
 }
 
 sealed class AutoStep {
@@ -170,6 +230,9 @@ object PlanValidator {
 
         if (steps.isEmpty()) {
             warnings += PlanWarning(Severity.ERROR, "Plan is empty, robot will not move")
+        }
+        if (config.preset.awaitingTuning) {
+            warnings += PlanWarning(Severity.WARN, "${config.preset.label} NEEDS TUNING on a real field")
         }
         if (total > budget) {
             warnings += PlanWarning(

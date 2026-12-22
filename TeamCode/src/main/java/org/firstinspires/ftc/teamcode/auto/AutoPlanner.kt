@@ -74,24 +74,20 @@ object AutoTargets {
         return FieldMap.forAlliance(alliance, red)
     }
 
-    /** Where to launch from at [alliance]'s [role] CELL (only ever the up CELL). */
-    fun shoot(alliance: Alliance, role: CellRole): FieldPose {
-        val p = AutoPaths
-        val red = when (role) {
-            CellRole.START_UP -> pose(p.shootStartUpX, p.shootStartUpY, p.shootStartUpHeadingDeg)
-            CellRole.START_DOWN -> pose(p.shootStartDownX, p.shootStartDownY, p.shootStartDownHeadingDeg)
-        }
-        return FieldMap.forAlliance(alliance, red)
-    }
+    /**
+     * Where to launch from at [alliance]'s [role] CELL (only ever the up CELL): the safe pose on our
+     * half nearest [AutoPaths.shotDistanceIn] inside the shot envelope, or null when none exists
+     * (the shooting step then aborts without launching). See [ShotEnvelope].
+     */
+    fun shoot(alliance: Alliance, role: CellRole): FieldPose? = ShotEnvelope.bestPose(alliance, role)
 
     fun collectApproach(alliance: Alliance, spot: PickupSpot): FieldPose {
         val p = AutoPaths
         val red = when (spot) {
             PickupSpot.GARDEN -> pose(p.gardenApproachX, p.gardenApproachY, p.gardenHeadingDeg)
             PickupSpot.LOADING_ZONE -> pose(p.loadingApproachX, p.loadingApproachY, p.loadingHeadingDeg)
-            PickupSpot.SPIKE_1 -> pose(p.spike1ApproachX, p.spike1ApproachY, p.spike1HeadingDeg)
-            PickupSpot.SPIKE_2 -> pose(p.spike2ApproachX, p.spike2ApproachY, p.spike2HeadingDeg)
-            PickupSpot.SPIKE_3 -> pose(p.spike3ApproachX, p.spike3ApproachY, p.spike3HeadingDeg)
+            PickupSpot.SPILL_FIRST_TIP -> pose(p.spillFirstApproachX, p.spillFirstApproachY, p.spillFirstHeadingDeg)
+            PickupSpot.SPILL_SECOND_TIP -> pose(p.spillSecondApproachX, p.spillSecondApproachY, p.spillSecondHeadingDeg)
         }
         return FieldMap.forAlliance(alliance, red)
     }
@@ -101,9 +97,8 @@ object AutoTargets {
         val red = when (spot) {
             PickupSpot.GARDEN -> pose(p.gardenPickupX, p.gardenPickupY, p.gardenHeadingDeg)
             PickupSpot.LOADING_ZONE -> pose(p.loadingPickupX, p.loadingPickupY, p.loadingHeadingDeg)
-            PickupSpot.SPIKE_1 -> pose(p.spike1PickupX, p.spike1PickupY, p.spike1HeadingDeg)
-            PickupSpot.SPIKE_2 -> pose(p.spike2PickupX, p.spike2PickupY, p.spike2HeadingDeg)
-            PickupSpot.SPIKE_3 -> pose(p.spike3PickupX, p.spike3PickupY, p.spike3HeadingDeg)
+            PickupSpot.SPILL_FIRST_TIP -> pose(p.spillFirstPickupX, p.spillFirstPickupY, p.spillFirstHeadingDeg)
+            PickupSpot.SPILL_SECOND_TIP -> pose(p.spillSecondPickupX, p.spillSecondPickupY, p.spillSecondHeadingDeg)
         }
         return FieldMap.forAlliance(alliance, red)
     }
@@ -149,7 +144,8 @@ object AutoTargets {
  *   footprint's half-extents at the segment's heading (half-diagonal when turning); the center
  *   segment is slab-tested against that rectangle. On the first segment, a keep-out the robot
  *   already overlaps where it stands may only get shallower (never deeper) along the segment.
- * - Every waypoint after the first keeps the footprint inside the walls.
+ * - Every waypoint after the first keeps the footprint inside the walls; a turning segment keeps
+ *   the footprint inside them at every heading it sweeps, in either turn direction.
  */
 class AutoPlanner(val alliance: Alliance, val guard: SideGuard = SideGuard(alliance)) {
     /** Plan from [from] to [to] (both alliance frame). Null if no safe route exists. */
@@ -200,6 +196,7 @@ class AutoPlanner(val alliance: Alliance, val guard: SideGuard = SideGuard(allia
             val ey: Double
             if (turning) {
                 if (!guard.isSegmentSafe(a.x, a.y, b.x, b.y)) return "segment $s turns too close to the center line"
+                if (!turnClearsWalls(a, b)) return "segment $s turns too close to a wall"
                 ex = guard.maxExtent
                 ey = guard.maxExtent
             } else {
@@ -219,6 +216,22 @@ class AutoPlanner(val alliance: Alliance, val guard: SideGuard = SideGuard(allia
                     return "segment $s hits a keep-out"
                 }
             }
+        }
+        return null
+    }
+
+    /**
+     * Null when the robot may stand at [p]: footprint inside the walls, on our half with the
+     * SideGuard margin, clear of the grown HIVE and FLOWER keep-outs. Else the reason.
+     */
+    fun poseProblem(p: FieldPose): String? {
+        if (!finite(p)) return "pose not finite"
+        if (wallClearance(p.x, p.y, p.headingRad) < 0.0) return "outside the walls"
+        if (!guard.isPoseSafe(p)) return "too close to the center line"
+        val ex = xExtent(p.headingRad)
+        val ey = yExtent(p.headingRad)
+        for (r in keepOuts(AutoTiming.keepOutMarginIn)) {
+            if (p.x > r.xMin - ex && p.x < r.xMax + ex && p.y > r.yMin - ey && p.y < r.yMax + ey) return "in a keep-out"
         }
         return null
     }
@@ -277,6 +290,27 @@ class AutoPlanner(val alliance: Alliance, val guard: SideGuard = SideGuard(allia
             min(x - ex - Field.WALL_INNER_MIN, Field.WALL_INNER_MAX - (x + ex)),
             min(y - ey - Field.WALL_INNER_MIN, Field.WALL_INNER_MAX - (y + ey)),
         )
+    }
+
+    /**
+     * True if the footprint stays inside the walls while turning from [a] to [b], heading linear in
+     * path progress (Pedro's linear interpolation), for BOTH turn directions. Sampled with a slack
+     * that covers the most any corner moves between samples, so it is conservative.
+     */
+    private fun turnClearsWalls(a: FieldPose, b: FieldPose): Boolean {
+        val short = Angle.wrap(b.headingRad - a.headingRad)
+        val long = if (short > 0.0) short - 2.0 * Math.PI else short + 2.0 * Math.PI
+        val len = hypot(b.x - a.x, b.y - a.y)
+        for (sweep in doubleArrayOf(short, long)) {
+            val slack = (guard.maxExtent * abs(sweep) + len) / TURN_SAMPLES
+            for (k in 0..TURN_SAMPLES) {
+                val t = k.toDouble() / TURN_SAMPLES
+                val x = a.x + (b.x - a.x) * t
+                val y = a.y + (b.y - a.y) * t
+                if (wallClearance(x, y, a.headingRad + sweep * t) < slack) return false
+            }
+        }
+        return true
     }
 
     /** Overlap depth (in, the smaller of x and y) of the footprint with our LOADING ZONE; <= 0 is none. */
@@ -361,6 +395,9 @@ class AutoPlanner(val alliance: Alliance, val guard: SideGuard = SideGuard(allia
 
         /** Wall exit distance: clears the FLOWER keep-out margin on the far and side walls. */
         const val EXIT_CLEARANCE_IN = 6.0
+
+        /** Samples per turning segment for the wall check. */
+        private const val TURN_SAMPLES = 72
 
         /** Tolerance (in) for depth ties and slopes, so float noise does not flag sliding along a face. */
         private const val DEPTH_EPS = 1e-9
