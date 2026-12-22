@@ -13,7 +13,7 @@ Tunables: `TeleopConfig` (keys `teleop.*`).
  dpad                                                  triangle  arm stow/deploy
    up    rpm trim +                                    square    aim AIM > FIXED > MANUAL
    left  turret trim CCW +        right turret trim CW         circle    -
-   down  rpm trim -                                    cross     -
+   down  rpm trim -                                    cross     POLLEN assist (hold)
  left stick: drive (field-centric)          right stick X: rotate
  L3 (hold): relocalize at LOADING ZONE      R3 (hold): heading reset
 ```
@@ -32,13 +32,14 @@ Tunables: `TeleopConfig` (keys `teleop.*`).
 | Square | Aim fallback: AIM (auto) -> FIXED (turret straight) -> MANUAL (gamepad2 right stick) -> AIM |
 | Dpad left / right | Turret trim +/- 1 deg (AIM only), max +/- 10. Kept for the whole match |
 | Dpad up / down | Flywheel trim +/- 50 rpm, max +/- 400. Kept for the whole match |
+| Cross hold | POLLEN assist: the robot turns toward the nearest POLLEN the Limelight sees while the left stick translates; the right stick past 0.2 takes the turn back. Needs `vision.pollenEnabled` (off by default: the CAD camera pitch cannot see the floor, docs/LIMELIGHT.md). Tag tracking and vision relocalization pause while held |
 | Options + Share held 1 s | Automation off; again to turn it back on. Amber triple rumble |
 
 The turret tracks the up CELL in AIM even while R2 is released (`teleop.preAim`), so the shot
 starts as soon as the wheel is ready.
 
 Automation off means: AIM runs as FIXED, flywheel uses the gamepad2 preset, intake jam
-auto-reverse off, vision relocalization and HIVE tag tracking stopped. Driving, manual controls
+auto-reverse off, vision relocalization, HIVE tag tracking and POLLEN assist stopped. Driving, manual controls
 and the never-feed-below-speed interlock keep working.
 
 ## gamepad2 (operator, fallbacks only)
@@ -80,6 +81,8 @@ Override buttons (with L1 or R1 held):
 | TIME_60 / TIME_20 | 60 s and 20 s of teleop left |
 | LOW_BATTERY | Battery sagged low (once per match; flywheel idle off, intake power scaled) |
 | HEADING_RESET / LOCALIZATION_RESET | R3 / L3 confirm (automatic vision corrections are silent) |
+| HEADING_RESET (single blue tap) | Also: the Limelight saw our HIVE TIP, the aim switched CELLS. Stand-in until a HIVE_TIPPED event exists in `feedback/` |
+| FALLBACK_ENGAGED | Also: the Limelight dropped out (disconnected, no data, hung). Vision features stop until it is back |
 
 Every event has a cooldown and priority (`feedback/`), so nothing spams.
 
