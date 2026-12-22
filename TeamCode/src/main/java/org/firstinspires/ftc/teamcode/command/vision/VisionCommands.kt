@@ -17,13 +17,17 @@ import org.firstinspires.ftc.teamcode.subsystem.VisionMode
  * relocalize signals LOCALIZATION_RESET, so automatic corrections never rumble. Requires only
  * vision, so it runs alongside the drive's default command.
  *
- * [pathActive]: true while a Pedro path is being followed (auto). Then nothing is applied unless
- * `vision.relocalizeDuringPath`, and only under the stricter `vision.path*` limits.
+ * [pathActive]: true while a path is being followed (auto passes its DriveTo PathActivity). Then
+ * nothing is applied unless `vision.relocalizeDuringPath`, and only under the very-high-confidence
+ * `vision.path*` limits (2+ tags, close, tiny correction).
+ * [allowed]: false skips relocalization entirely (auto: while the drive holds still on a lost or
+ * teleported pose, a relocalize must not quietly release that hold).
  */
 class VisionRelocalize @JvmOverloads constructor(
     private val vision: Vision,
     private val drive: Drive,
     private val pathActive: () -> Boolean = { drive.follower?.isBusy == true },
+    private val allowed: () -> Boolean = { true },
 ) : CommandBase() {
     init {
         addRequirements(vision)
@@ -31,7 +35,7 @@ class VisionRelocalize @JvmOverloads constructor(
 
     override fun execute() {
         vision.setRobotHeading(drive.headingRad)
-        if (vision.shouldRelocalize(drive.pose, drive.speedInPerSec, drive.angularVelRadPerSec, pathActive())) {
+        if (allowed() && vision.shouldRelocalize(drive.pose, drive.speedInPerSec, drive.angularVelRadPerSec, pathActive())) {
             drive.relocalize(vision.relocalizePose(drive.headingRad))
             vision.markRelocalized()
         }

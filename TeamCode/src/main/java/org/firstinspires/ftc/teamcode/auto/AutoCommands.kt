@@ -134,6 +134,24 @@ class RunOnce(vararg requirements: Subsystem, private val action: () -> Unit) : 
 }
 
 /**
+ * Counts the [DriveTo] phases following a path right now. [active] gates vision relocalization in
+ * auto (VisionRelocalize's pathActive): Pedro's own isBusy also covers the hold after arrival.
+ */
+class PathActivity {
+    private var count = 0
+
+    val active: Boolean get() = count > 0
+
+    fun begin() {
+        count++
+    }
+
+    fun end() {
+        if (count > 0) count--
+    }
+}
+
+/**
  * Drive to [target] (read at initialize, alliance frame) along a planner-checked path.
  *
  * Done when the [ArrivalGate] passes on measured pose and velocity, or as soon as [doneWhen]
@@ -151,6 +169,7 @@ class DriveTo(
     private val clock: TimeSource,
     private val doneWhen: ((x: Double, y: Double, headingRad: Double) -> Boolean)? = null,
     vararg requirements: Subsystem,
+    private val activity: PathActivity? = null,
 ) : CommandBase(), StepPhase {
     override var abortReason: String? = null
         private set
@@ -159,6 +178,7 @@ class DriveTo(
         private set
 
     private var done = false
+    private var following = false
     private val gate = ArrivalGate()
     private val watch = ProgressWatch()
 
@@ -199,6 +219,13 @@ class DriveTo(
         watch.nearEndIn = t.stuckNearEndIn
         watch.reset(clock.seconds(), follower.x, follower.y)
         follower.follow(planned, maxPower().coerceIn(0.1, 1.0))
+        setFollowing(true)
+    }
+
+    private fun setFollowing(on: Boolean) {
+        if (on == following) return
+        following = on
+        activity?.let { if (on) it.begin() else it.end() }
     }
 
     override fun execute() {
@@ -237,6 +264,7 @@ class DriveTo(
     override fun isFinished(): Boolean = done || abortReason != null
 
     override fun end(interrupted: Boolean) {
+        setFollowing(false)
         // On success Pedro keeps holding the path end; on any failure drop power.
         if (interrupted || abortReason != null) follower.stop()
     }

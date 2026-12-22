@@ -39,6 +39,7 @@ object FeedbackConfig {
     @JvmField var lowBatteryRgb = 0xFF6000
     @JvmField var localizationResetRgb = 0x00A0FF
     @JvmField var time20Rgb = 0xFF0040
+    @JvmField var hiveTippedRgb = 0xC000FF
     @JvmField var headingResetRgb = 0x0000FF
     @JvmField var shotReadyRgb = 0x00FF00
     @JvmField var holdingFullRgb = 0xFFFFFF
@@ -54,6 +55,8 @@ object FeedbackConfig {
     @JvmField var lowBatteryCooldownSec = 30.0
     @JvmField var localizationResetCooldownSec = 1.0
     @JvmField var time20CooldownSec = 0.0
+    /** A real TIP takes about 1.5 s; vision flapping right after it must not buzz twice. */
+    @JvmField var hiveTippedCooldownSec = 4.0
     @JvmField var headingResetCooldownSec = 1.0
     @JvmField var shotReadyCooldownSec = 2.0
     @JvmField var holdingFullCooldownSec = 2.0

@@ -50,7 +50,7 @@ and the never-feed-below-speed interlock keep working.
 | Left stick Y | Manual Depollinator (when forced manual) |
 | L2 hold | Spin the flywheel at the preset (shoot without gamepad1) |
 | R2 hold | Manual feed: gate opens once the wheel spins, at speed or not. Works only after a spin-up timeout (wheel not ready for `shooter.spinUpTimeoutMs` since it last lost readiness), with the shooter DEGRADED (open loop), or with the FEEDER override on |
-| Dpad up / down | Preset FAR / NEAR (used when AIM is off or invalid) |
+| Dpad up / down | Preset FAR / NEAR (used when AIM is off or invalid). Presets are distances (`shooter.nearDistanceIn` 84 in, `shooter.farDistanceIn` 130 in); the rpm comes from the shot model (`shot.*`) |
 | Triangle | HIVE: flip which CELL is up (when tracking is wrong) |
 | Share | Clear faults (shooter cutoff, intake jam give-up) |
 | Options | Debug telemetry on / off |
@@ -81,7 +81,7 @@ Override buttons (with L1 or R1 held):
 | TIME_60 / TIME_20 | 60 s and 20 s of teleop left |
 | LOW_BATTERY | Battery sagged low (once per match; flywheel idle off, intake power scaled) |
 | HEADING_RESET / LOCALIZATION_RESET | R3 / L3 confirm (automatic vision corrections are silent) |
-| HEADING_RESET (single blue tap) | Also: the Limelight saw our HIVE TIP, the aim switched CELLS. Stand-in until a HIVE_TIPPED event exists in `feedback/` |
+| HIVE_TIPPED (tap then buzz, purple) | The Limelight saw our HIVE TIP, the aim switched CELLS. Once per TIP; manual toggles and shot counting never fire it |
 | FALLBACK_ENGAGED | Also: the Limelight dropped out (disconnected, no data, hung). Vision features stop until it is back |
 
 Every event has a cooldown and priority (`feedback/`), so nothing spams.

@@ -211,6 +211,18 @@ class DriveAutoGuardTest {
     }
 
     @Test
+    fun visionRelocalizeMidAutoIsNotATeleport() {
+        startAuto()
+        follower.hold(target)
+        repeat(10) { loop() }
+        val mark = drivetrain.drives.size
+        drive.relocalize(Pose(start.x() + 3.5, start.y() - 2.0, start.heading() + 0.03)) // a small vision correction
+        repeat(10) { loop() }
+        assertTrue("a relocalize is an excused jump, never the auto teleport latch", drive.poseValid)
+        assertEquals(10, drivesSince(mark).size)
+    }
+
+    @Test
     fun directMecanumRestoresTheZeroPowerModeItFound() {
         motors.forEach { it.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.FLOAT }
         val direct = DirectMecanum(motors[0], motors[1], motors[2], motors[3])

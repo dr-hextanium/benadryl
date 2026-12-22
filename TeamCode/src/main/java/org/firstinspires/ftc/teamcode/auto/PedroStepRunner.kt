@@ -36,13 +36,20 @@ class AutoMechanisms(
     val intake: Intake,
 )
 
-/** HiveTracker tuned for AUTO, where vision does not feed it: a counted TIP flips it after a delay. */
+/**
+ * HiveTracker tuned for AUTO. The opmode feeds it Limelight tag votes when the camera works.
+ * Vision decides a TIP: seen tipped flips it, seen still up after [AutoTiming.tipSettleSec]
+ * re-targets the same CELL. Only with vision not looking at our HIVE does a counted TIP flip it,
+ * after [AutoTiming.countFlipDelaySec].
+ */
 fun autoHiveTracker(alliance: Alliance): HiveTracker = HiveTracker(
     alliance,
     HiveTracker.Config().apply {
         countMayFlip = true
         countFlipDelaySec = AutoTiming.countFlipDelaySec
         firstTipShots = AutoTiming.firstTipShots
+        retargetOnVisionDenial = true
+        tipSettleSec = AutoTiming.tipSettleSec
     },
 )
 
@@ -70,6 +77,9 @@ class PedroStepRunner(
     /** Software count of POLLEN on board (no ball sensor); gates Collect for G407. */
     val held = HeldEstimate()
 
+    /** True while one of this runner's DriveTo phases is following its path (vision relocalization gate). */
+    val pathActivity = PathActivity()
+
     override fun commandFor(step: AutoStep, ctx: AutoContext): Command {
         val planner = AutoPlanner(ctx.alliance)
         return when (step) {
@@ -86,7 +96,7 @@ class PedroStepRunner(
         val f = m.follower ?: return noDrive("Leave")
         val drive = DriveTo(
             "Leave", f, planner, { AutoTargets.leave(ctx.alliance, ctx.startPosition) }, { AutoTiming.travelMaxPower },
-            clock, planner::isOffWall, m.drive,
+            clock, planner::isOffWall, m.drive, activity = pathActivity,
         )
         return step("Leave", { StepTimes.worstCase(AutoStep.Leave) }, listOf(drive))
     }
@@ -95,7 +105,7 @@ class PedroStepRunner(
         val f = m.follower ?: return noDrive("Park")
         val drive = DriveTo(
             "Park", f, planner, { AutoTargets.park(ctx.alliance) }, { AutoTiming.parkMaxPower },
-            clock, planner::isParked, m.drive,
+            clock, planner::isParked, m.drive, activity = pathActivity,
         )
         val timeout = {
             val left = StepTimes.autoLengthSec - ctx.elapsed() - AutoTiming.parkEndMarginSec
@@ -112,11 +122,11 @@ class PedroStepRunner(
             RunOnce(intake) { intake.intake() },
             DriveTo(
                 "$label approach", f, planner, { AutoTargets.collectApproach(ctx.alliance, spot) },
-                { AutoTiming.travelMaxPower }, clock, null, m.drive,
+                { AutoTiming.travelMaxPower }, clock, null, m.drive, activity = pathActivity,
             ),
             DriveTo(
                 "$label pickup", f, planner, { AutoTargets.collectPickup(ctx.alliance, spot) },
-                { AutoTiming.collectMaxPower }, clock, null, m.drive,
+                { AutoTiming.collectMaxPower }, clock, null, m.drive, activity = pathActivity,
             ),
         )
         return step(label, { StepTimes.collectTimeoutSec }, phases) {
@@ -133,7 +143,7 @@ class PedroStepRunner(
             RunOnce(shooter) { shooter.spinForDistance(predictedDistance(ctx.alliance, role()), ShotPreset.NEAR) },
             DriveTo(
                 "$label drive", f, planner, { AutoTargets.shoot(ctx.alliance, role()) },
-                { AutoTiming.travelMaxPower }, clock, null, m.drive,
+                { AutoTiming.travelMaxPower }, clock, null, m.drive, activity = pathActivity,
             ),
             ShootPhase(f, m, tracker, aim, shots, clock),
             ConfirmTip(tracker, clock, log, label),
@@ -276,7 +286,12 @@ class ShootPhase(
     private fun Health.unusable(): Boolean = this == Health.ABSENT || this == Health.FAULT || this == Health.DISABLED
 }
 
-/** After shooting, wait up to [StepTimes.tipConfirmSec] for the tracker to flip (a confirmed TIP). */
+/**
+ * After shooting, wait up to [StepTimes.tipConfirmSec] for the tracker to flip (a confirmed TIP).
+ * While vision is watching our HIVE the wait runs on to [AutoTiming.tipConfirmVisionMaxSec] (a
+ * TIP takes about 1.5 s). Ends early when vision says the CELL is still up (a denied TIP: the next
+ * shooting step re-targets it).
+ */
 class ConfirmTip(
     private val tracker: HiveTracker,
     private val clock: TimeSource,
@@ -284,11 +299,13 @@ class ConfirmTip(
     private val label: String,
 ) : CommandBase() {
     private var flipsAtStart = 0
+    private var denialsAtStart = 0
     private var startSec = 0.0
     private var waiting = false
 
     override fun initialize() {
         flipsAtStart = tracker.flips
+        denialsAtStart = tracker.tipDenials
         startSec = clock.seconds()
         waiting = tracker.tipSuspected
         if (!waiting) log("$label: ${tracker.shotsInCell} in CELL, no TIP expected yet")
@@ -298,12 +315,21 @@ class ConfirmTip(
         if (!waiting) return
         val now = clock.seconds()
         tracker.update(now)
-        if (tracker.flips > flipsAtStart) {
-            waiting = false
-            log("$label: TIP confirmed (${tracker.source}), ${tracker.upRole} up")
-        } else if (now - startSec >= StepTimes.tipConfirmSec) {
-            waiting = false
-            log("$label: TIP not confirmed")
+        val waited = now - startSec
+        when {
+            tracker.flips > flipsAtStart -> {
+                waiting = false
+                log("$label: TIP confirmed (${tracker.source}), ${tracker.upRole} up")
+            }
+            tracker.tipDenials > denialsAtStart -> {
+                waiting = false
+                log("$label: TIP not seen, vision says ${tracker.upRole} still up: re-target")
+            }
+            waited >= StepTimes.tipConfirmSec &&
+                (!tracker.isVisionLooking(now) || waited >= AutoTiming.tipConfirmVisionMaxSec) -> {
+                waiting = false
+                log("$label: TIP not confirmed")
+            }
         }
     }
 

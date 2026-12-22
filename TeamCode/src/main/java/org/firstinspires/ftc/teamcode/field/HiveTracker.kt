@@ -18,7 +18,11 @@ import kotlin.math.abs
  *   last [Config.voteWindowSec] with at least [Config.supermajority] agreement.
  * - [onShotLanded]: counts POLLEN into the up CELL. Never flips the state on its own (unless
  *   [Config.countMayFlip]); reaching the threshold only raises [tipSuspected], drops confidence,
- *   and lowers the votes vision needs to confirm.
+ *   and lowers the votes vision needs to confirm. A count flip waits while vision is looking at
+ *   our HIVE ([onVisionLook]): a TIP in progress shows mid heights, so vision will settle it.
+ * - [Config.retargetOnVisionDenial] (AUTO): vision still sees the up CELL up [Config.tipSettleSec]
+ *   after the last counted shot. The TIP failed: the count is cleared ([tipDenials] goes up), so
+ *   no count flip happens and the next shooting step fires at the same CELL again.
  *
  * Pure and clock-free: every call takes the current time in seconds. Wiring to gamepad2 and the
  * Limelight belongs in the opmode or subsystem layer.
@@ -45,6 +49,10 @@ class HiveTracker @JvmOverloads constructor(
         @JvmField var countMayFlip = false
         @JvmField var countFlipDelaySec = 3.0
         @JvmField var manualLockoutSec = Double.POSITIVE_INFINITY
+        /** AUTO: a fresh "still up" verdict after [tipSettleSec] past the last shot clears the count (re-target). */
+        @JvmField var retargetOnVisionDenial = false
+        /** Seconds after the last counted shot before "still up" means the TIP failed (ball flight plus TIP start). */
+        @JvmField var tipSettleSec = 1.2
     }
 
     enum class Source { INITIAL, VISION, MANUAL, COUNT }
@@ -70,6 +78,10 @@ class HiveTracker @JvmOverloads constructor(
     var flips: Int = 0
         private set
 
+    /** TIPs vision saw fail (still up after the settle time) since reset. */
+    var tipDenials: Int = 0
+        private set
+
     /** Latest vision verdict, or null if none yet. */
     var visionVerdict: CellRole? = null
         private set
@@ -79,6 +91,8 @@ class HiveTracker @JvmOverloads constructor(
     private var manualAtSec = 0.0
     private var visionAtManual: CellRole? = null
     private var suspectedSinceSec = Double.NaN
+    private var lastShotSec = Double.NaN
+    private var visionLookSec = Double.NEGATIVE_INFINITY
 
     private val voteTimes = DoubleArray(VOTE_CAPACITY)
     private val voteUp = BooleanArray(VOTE_CAPACITY) // true = START_UP is up
@@ -99,6 +113,17 @@ class HiveTracker @JvmOverloads constructor(
 
     fun isVisionFresh(nowSec: Double): Boolean = nowSec - visionVerdictSec <= config.visionFreshSec
 
+    /** True while vision looked at our HIVE within [Config.visionFreshSec], whatever heights it read. */
+    fun isVisionLooking(nowSec: Double): Boolean = nowSec - visionLookSec <= config.visionFreshSec
+
+    /**
+     * The camera is working and has at least one of our HIVE tags in this frame (any height, also
+     * mid-TIP). Blocks the count flip while it lasts.
+     */
+    fun onVisionLook(nowSec: Double) {
+        if (nowSec.isFinite()) visionLookSec = nowSec
+    }
+
     /** Back to the match-start state. Call at auto init, not at teleop init (the HIVE state carries over). */
     fun reset() {
         upRole = FieldMap.INITIAL_UP
@@ -112,6 +137,9 @@ class HiveTracker @JvmOverloads constructor(
         voteCount = 0
         voteHead = 0
         suspectedSinceSec = Double.NaN
+        lastShotSec = Double.NaN
+        visionLookSec = Double.NEGATIVE_INFINITY
+        tipDenials = 0
     }
 
     /**
@@ -159,6 +187,7 @@ class HiveTracker @JvmOverloads constructor(
     /** One POLLEN counted into the up CELL (from the shooter's shot counter). */
     fun onShotLanded(nowSec: Double) {
         shotsInCell++
+        lastShotSec = nowSec
         if (tipSuspected && suspectedSinceSec.isNaN()) suspectedSinceSec = nowSec
     }
 
@@ -168,7 +197,7 @@ class HiveTracker @JvmOverloads constructor(
             manualLock = false
             conflict = false
         }
-        if (config.countMayFlip && tipSuspected && !manualLock && !isVisionFresh(nowSec) &&
+        if (config.countMayFlip && tipSuspected && !manualLock && !isVisionFresh(nowSec) && !isVisionLooking(nowSec) &&
             !suspectedSinceSec.isNaN() && nowSec - suspectedSinceSec >= config.countFlipDelaySec
         ) {
             setState(upRole.other, Source.COUNT)
@@ -217,8 +246,16 @@ class HiveTracker @JvmOverloads constructor(
             setState(verdict, Source.VISION)
         } else {
             if (source == Source.COUNT) source = Source.VISION
-            // Vision says no TIP yet: restart the count-flip delay from now.
-            if (!suspectedSinceSec.isNaN()) suspectedSinceSec = visionVerdictSec
+            if (config.retargetOnVisionDenial && tipSuspected && !(visionVerdictSec - lastShotSec < config.tipSettleSec)) {
+                // Still up well after the last shot: the TIP failed. Clear the count so nothing flips
+                // on it and the next shooting step targets this CELL again.
+                tipDenials++
+                shotsInCell = 0
+                suspectedSinceSec = Double.NaN
+            } else if (!suspectedSinceSec.isNaN()) {
+                // Vision says no TIP yet: restart the count-flip delay from now.
+                suspectedSinceSec = visionVerdictSec
+            }
         }
     }
 

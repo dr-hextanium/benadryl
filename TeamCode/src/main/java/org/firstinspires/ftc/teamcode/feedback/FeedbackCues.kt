@@ -39,6 +39,7 @@ object ConfiguredFeedbackProfile : FeedbackProfile {
             FeedbackEvent.LOW_BATTERY -> lowBatteryCooldownSec
             FeedbackEvent.LOCALIZATION_RESET -> localizationResetCooldownSec
             FeedbackEvent.TIME_20 -> time20CooldownSec
+            FeedbackEvent.HIVE_TIPPED -> hiveTippedCooldownSec
             FeedbackEvent.HEADING_RESET -> headingResetCooldownSec
             FeedbackEvent.SHOT_READY -> shotReadyCooldownSec
             FeedbackEvent.HOLDING_FULL -> holdingFullCooldownSec
@@ -57,6 +58,7 @@ object ConfiguredFeedbackProfile : FeedbackProfile {
             FeedbackEvent.LOW_BATTERY -> lowBatteryRgb
             FeedbackEvent.LOCALIZATION_RESET -> localizationResetRgb
             FeedbackEvent.TIME_20 -> time20Rgb
+            FeedbackEvent.HIVE_TIPPED -> hiveTippedRgb
             FeedbackEvent.HEADING_RESET -> headingResetRgb
             FeedbackEvent.SHOT_READY -> shotReadyRgb
             FeedbackEvent.HOLDING_FULL -> holdingFullRgb
@@ -70,6 +72,11 @@ object ConfiguredFeedbackProfile : FeedbackProfile {
         RumblePattern.DOUBLE_TAP -> taps(2)
         RumblePattern.TRIPLE_TAP -> taps(3)
         RumblePattern.LONG -> listOf(Blip(FeedbackConfig.strength, FeedbackConfig.longBuzzMs))
+        RumblePattern.TAP_LONG -> listOf(
+            Blip(FeedbackConfig.strength, FeedbackConfig.blipMs),
+            Blip(0.0, FeedbackConfig.gapMs),
+            Blip(FeedbackConfig.strength, FeedbackConfig.longBuzzMs / 2),
+        )
     }
 
     /** [count] blips separated by silent gaps. */

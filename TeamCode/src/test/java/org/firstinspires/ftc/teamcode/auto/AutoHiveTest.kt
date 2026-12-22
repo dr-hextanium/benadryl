@@ -1,9 +1,16 @@
 package org.firstinspires.ftc.teamcode.auto
 
+import org.firstinspires.ftc.teamcode.auto.builder.StepTimes
 import org.firstinspires.ftc.teamcode.core.Alliance
 import org.firstinspires.ftc.teamcode.field.CellRole
+import org.firstinspires.ftc.teamcode.field.FieldMap
+import org.firstinspires.ftc.teamcode.field.FieldPose
+import org.firstinspires.ftc.teamcode.testfakes.FakeTimeSource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.PI
 
 class AutoHiveTest {
     @Test
@@ -58,5 +65,84 @@ class AutoHiveTest {
         assertEquals(null, g2.abortReason)
         h.afterCollect(g2)
         assertEquals(4, h.count) // a collect is assumed to fill the robot
+    }
+
+    private val startUpTag = FieldMap.tagsFor(Alliance.RED, CellRole.START_UP).first().id
+
+    @Test
+    fun confirmTipEndsOnAVisionDenialAndSaysSo() {
+        val clock = FakeTimeSource()
+        val t = autoHiveTracker(Alliance.RED)
+        repeat(AutoTiming.firstTipShots) { t.onShotLanded(0.0) }
+        val log = ArrayList<String>()
+        val confirm = ConfirmTip(t, clock, { log += it }, "Tip")
+        confirm.initialize()
+        var ticks = 0
+        while (!confirm.isFinished && ticks < 500) {
+            clock.advance(0.05)
+            t.onVisionLook(clock.now)
+            t.onTagObservation(startUpTag, FieldMap.TAG_Z_UP, clock.now) // still UP: no TIP
+            confirm.execute()
+            ticks++
+        }
+        assertTrue(confirm.isFinished)
+        assertEquals(CellRole.START_UP, t.upRole)
+        assertTrue(log.last(), "still up" in log.last())
+        assertTrue(clock.now < AutoTiming.tipSettleSec + 0.5)
+    }
+
+    @Test
+    fun confirmTipWaitsLongerWhileVisionWatchesATipInProgress() {
+        val clock = FakeTimeSource()
+        val t = autoHiveTracker(Alliance.RED)
+        repeat(AutoTiming.firstTipShots) { t.onShotLanded(0.0) }
+        val confirm = ConfirmTip(t, clock, {}, "Tip")
+        confirm.initialize()
+        while (clock.now < StepTimes.tipConfirmSec + 0.2) {
+            clock.advance(0.05)
+            t.onVisionLook(clock.now) // tags in view, mid-TIP heights: no votes
+            confirm.execute()
+        }
+        assertFalse(confirm.isFinished) // past tipConfirmSec, but vision is still watching
+        while (clock.now < AutoTiming.tipConfirmVisionMaxSec + 0.1) {
+            clock.advance(0.05)
+            t.onVisionLook(clock.now)
+            confirm.execute()
+        }
+        assertTrue(confirm.isFinished)
+    }
+
+    private class StillFollower : PathFollower {
+        var px = 30.0
+        override val poseValid = true
+        override val x get() = px
+        override val y = 30.0
+        override val headingRad = PI / 2
+        override val speedInPerSec = 20.0
+        override val turnRateRadPerSec = 0.0
+        override fun follow(path: PlannedPath, maxPower: Double) {}
+        override fun stop() {}
+        override fun setPose(pose: FieldPose) {}
+    }
+
+    @Test
+    fun pathActivityIsTrueOnlyWhileADriveToFollowsItsPath() {
+        val clock = FakeTimeSource()
+        val activity = PathActivity()
+        val f = StillFollower()
+        val drive = DriveTo("go", f, AutoPlanner(Alliance.RED), { FieldPose(30.0, 40.0, PI / 2) }, { 1.0 }, clock, activity = activity)
+        assertFalse(activity.active)
+        drive.initialize()
+        assertTrue(activity.active)
+        clock.advance(0.02)
+        drive.execute()
+        assertTrue(activity.active)
+        drive.end(true)
+        assertFalse(activity.active)
+        drive.end(true) // a second end never goes negative
+        drive.initialize()
+        assertTrue(activity.active)
+        drive.end(false)
+        assertFalse(activity.active)
     }
 }

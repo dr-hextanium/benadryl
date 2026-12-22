@@ -257,12 +257,8 @@ abstract class DriverControlled : OpModeBase() {
         s.disabled = c.isDisabled(target)
     }
 
-    /**
-     * Our HIVE just TIPPED (seen by vision): the aim target switched CELLS. There is no dedicated
-     * feedback event yet (feedback/ is owned elsewhere); a single blue tap is the least confusing
-     * existing cue. Swap in a HIVE_TIPPED event here once it exists.
-     */
-    private fun signalHiveTipped() = Feedback.signal(FeedbackEvent.HEADING_RESET)
+    /** Our HIVE just TIPPED (seen by vision): the aim target switched CELLS. */
+    private fun signalHiveTipped() = Feedback.signal(FeedbackEvent.HIVE_TIPPED)
 
     private fun relocalizePose(): FieldPose = FieldMap.forAlliance(
         alliance,

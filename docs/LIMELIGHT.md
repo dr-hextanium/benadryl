@@ -28,7 +28,8 @@ sets the HIVE, aim runs from the odometry pose. Vision only adds:
 | --- | --- | --- |
 | HIVE UP/DOWN from tag heights, TIP detection | on | slot 0, camera-space tag positions + `vision.cam*` mount. No odometry |
 | MT1 relocalization when nearly still | on (teleop) | slot 0 botpose + uploaded field map + Limelight UI camera pose |
-| Relocalization during an auto path | off (`vision.relocalizeDuringPath`) | stricter `vision.path*` limits when on |
+| Relocalization during an auto DriveTo path | off (`vision.relocalizeDuringPath`) | very-high-confidence `vision.path*` limits when on. Never while the drive holds on a lost or teleported pose |
+| HIVE votes in AUTO | on | same tag heights; confirms or denies each TIP (docs/AUTO.md) |
 | MegaTag2 | off (`vision.useMt2`) | needs the on-robot check below first |
 | POLLEN finder, teleop assist, auto approach | off (`vision.pollenEnabled`) | slot 1 |
 
@@ -56,8 +57,15 @@ Failsafes:
   A CELL votes only after `vision.hiveMinFrames` (3) frames over `vision.hiveMinSpanMs` (150 ms)
   agree, then `HiveTracker` applies its own 0.75 s window, 6 votes and 80% supermajority.
 - The driver's gamepad2 triangle still wins (HiveTracker rules unchanged).
-- A vision-made flip of our HIVE fires one cue (single blue tap, a stand-in until `feedback/`
-  gets a HIVE_TIPPED event). Manual toggles and shot counting never fire it.
+- A vision-made flip of our HIVE fires one HIVE_TIPPED cue (tap then buzz, purple, 4 s
+  cooldown). Manual toggles and shot counting never fire it.
+- AUTO feeds the same votes to its tracker. Any frame with one of our HIVE tags (any height) is a
+  "look": while vision looks, a shot count never flips the CELL, vision decides. Still UP
+  `autoTiming.tipSettleSec` (1.2 s) after the last counted shot means the TIP failed: the count
+  clears and the next shooting step fires at the same CELL. With no look at all, the count flips
+  after `autoTiming.countFlipDelaySec` as before. ConfirmTip waits up to
+  `autoTiming.tipConfirmVisionMaxSec` (2.5 s) while vision watches a TIP in progress.
+- Teleop order is unchanged: manual > vision > counting (counting never flips in teleop).
 
 ## Relocalization (MegaTag1)
 
@@ -73,7 +81,7 @@ Failsafes:
   jitter. At most one per second.
 - A single-tag solve moves x/y only and keeps the odometry heading (one 3.25 in tag's yaw is
   noisier than the IMU). Multi-tag solves set the heading too.
-- During a Pedro path: refused unless `vision.relocalizeDuringPath`, then 2+ tags, under 60 in,
+- During an auto DriveTo path (the runner's `PathActivity`, not Pedro's isBusy, which also covers the hold after arrival): refused unless `vision.relocalizeDuringPath`, then 2+ tags, under 60 in,
   correction under 4 in and 3 deg, under 12 in/s.
 
 ## Slot 0: AprilTag pipeline

@@ -35,9 +35,11 @@ object ShooterConfig {
     /** Setpoint ramp, rpm per second. 0 = step (kA then does nothing). */
     @JvmField var rampRpmPerSec = 0.0
 
-    // Presets and idle
-    @JvmField var nearRpm = 2600.0
-    @JvmField var farRpm = 3400.0
+    // Presets (distances; the rpm comes from the shot model, see [presetRpm]) and idle
+    /** NEAR preset distance to the CELL opening (in). About 3150 rpm, 27 deg entry with the CAD model. */
+    @JvmField var nearDistanceIn = 84.0
+    /** FAR preset distance (in). About 3600 rpm, 42 deg entry with the CAD model. */
+    @JvmField var farDistanceIn = 130.0
     /** Idle speed while "idle" is on and no shot is requested. 0 = coast. */
     @JvmField var idleRpm = 1200.0
     /** Owner: idle on by default (shorter spin-up). Teleop also follows TeleopConfig.idleBetweenShots. */
@@ -84,8 +86,8 @@ object ShooterConfig {
     /**
      * Jam (JAM): commanded at least [stallMinPower], raw encoder below [stallRpm] (or no reading),
      * and a per-motor current sample at least [jamStallFraction] x commanded power x
-     * [stallCurrentAmps], held for [jamMs]. Relative to power so the NEAR preset (0.68 x 9.2 A =
-     * 6.3 A jammed) trips too. A jammed wheel reads 0 rpm like a dead encoder, but its current keeps
+     * [stallCurrentAmps], held for [jamMs]. Relative to power so the NEAR preset (0.82 x 9.2 A =
+     * 7.5 A jammed) trips too. A jammed wheel reads 0 rpm like a dead encoder, but its current keeps
      * it out of the dead-sensor fallback; the test also runs in open loop, and a dead encoder at
      * free-spin current (1-2 A) stays DEGRADED.
      * Spin-up surges are covered by [jamBlankingMs] plus [jamMs]. 0 in any of the three disables it.
@@ -134,9 +136,13 @@ object ShooterConfig {
      */
     @JvmField var sensorRecoverFraction = 0.5
     @JvmField var sensorRecoverLoops = 25
-    /** Fixed open-loop shot power per preset while DEGRADED (dead sensor or gamepad2 manual). */
-    @JvmField var degradedNearPower = 0.68
-    @JvmField var degradedFarPower = 0.88
+    /**
+     * Fixed open-loop shot power per preset while DEGRADED (dead sensor or gamepad2 manual). About
+     * kS + kV x the preset rpm (NEAR 84 in about 3150 rpm, FAR 130 in about 3600 rpm); retune with
+     * the presets.
+     */
+    @JvmField var degradedNearPower = 0.82
+    @JvmField var degradedFarPower = 0.93
 
     // Hardware directions and encoder source
     @JvmField var leftReversed = true
@@ -153,8 +159,8 @@ object ShooterConfig {
         Tunables.register("shooter.kA", ::kA)
         Tunables.register("shooter.kP", ::kP)
         Tunables.register("shooter.rampRpmPerSec", ::rampRpmPerSec)
-        Tunables.register("shooter.nearRpm", ::nearRpm)
-        Tunables.register("shooter.farRpm", ::farRpm)
+        Tunables.register("shooter.nearDistanceIn", ::nearDistanceIn)
+        Tunables.register("shooter.farDistanceIn", ::farDistanceIn)
         Tunables.register("shooter.idleRpm", ::idleRpm)
         Tunables.register("shooter.idleEnabled", ::idleEnabled)
         Tunables.register("shooter.lowBatteryIdleRpm", ::lowBatteryIdleRpm)
@@ -253,6 +259,25 @@ object ShooterConfig {
     }
 
     /**
+     * Flywheel rpm of [preset]: the shot model ([ShotEnvelope]) at the preset distance, clamped
+     * into the legal envelope and capped at its maxRpm. Follows `shot.*` retuning, no stored rpm.
+     * An unusable model (no solution) gives its maxRpm, so the fallback still spins.
+     */
+    fun presetRpm(preset: ShotPreset): Double {
+        val model = ShotEnvelope.model
+        var d = when (preset) {
+            ShotPreset.NEAR -> nearDistanceIn
+            ShotPreset.FAR -> farDistanceIn
+        }
+        val lo = model.minRangeIn
+        val hi = model.maxRangeIn
+        if (lo.isFinite() && hi.isFinite()) d = d.coerceIn(lo, hi)
+        val cap = if (model.maxRpm.isFinite() && model.maxRpm > 0.0) model.maxRpm else FlywheelMath.MAX_FLYWHEEL_RPM
+        val rpm = model.flywheelRpm(d)
+        return if (rpm.isFinite() && rpm > 0.0) minOf(rpm, cap) else cap
+    }
+
+    /**
      * Table from the lut slots, or the physics seed ([ShotEnvelope]) while no slot is set.
      * Allocates: call at init or on a tuner apply.
      */
@@ -271,7 +296,7 @@ object ShooterConfig {
     }
 }
 
-/** Fixed fallback shots when distance is unknown or the table is empty. */
+/** Fallback shots at fixed distances ([ShooterConfig.presetRpm]) when distance is unknown or the table is empty. */
 enum class ShotPreset { NEAR, FAR }
 
 /**
@@ -412,8 +437,8 @@ class Shooter(
     }
 
     fun rpmFor(preset: ShotPreset): Double = when (preset) {
-        ShotPreset.NEAR -> ShooterConfig.nearRpm
-        ShotPreset.FAR -> ShooterConfig.farRpm
+        ShotPreset.NEAR -> ShooterConfig.presetRpm(ShotPreset.NEAR)
+        ShotPreset.FAR -> ShooterConfig.presetRpm(ShotPreset.FAR)
     }
 
     /** Rebuild the distance table from [ShooterConfig] (after a tuner changes it). Allocates. */
@@ -555,7 +580,7 @@ class Shooter(
         if (openLoop) {
             power = if (shotTargetRpm > 0.0) {
                 OpenLoopPower.forTarget(
-                    shotTargetRpm, ShooterConfig.nearRpm, ShooterConfig.farRpm,
+                    shotTargetRpm, ShooterConfig.presetRpm(ShotPreset.NEAR), ShooterConfig.presetRpm(ShotPreset.FAR),
                     ShooterConfig.degradedNearPower, ShooterConfig.degradedFarPower,
                 )
             } else {

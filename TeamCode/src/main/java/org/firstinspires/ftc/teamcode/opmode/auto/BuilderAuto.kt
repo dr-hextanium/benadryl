@@ -22,6 +22,7 @@ import org.firstinspires.ftc.teamcode.auto.builder.AutoStep
 import org.firstinspires.ftc.teamcode.auto.builder.MenuState
 import org.firstinspires.ftc.teamcode.auto.builder.AutoTuning
 import org.firstinspires.ftc.teamcode.auto.builder.Preset
+import org.firstinspires.ftc.teamcode.command.vision.VisionRelocalize
 import org.firstinspires.ftc.teamcode.control.TimeSource
 import org.firstinspires.ftc.teamcode.core.Globals
 import org.firstinspires.ftc.teamcode.core.Robot
@@ -30,13 +31,18 @@ import org.firstinspires.ftc.teamcode.core.Tunables
 import org.firstinspires.ftc.teamcode.feedback.Feedback
 import org.firstinspires.ftc.teamcode.feedback.FeedbackEvent
 import org.firstinspires.ftc.teamcode.feedback.IndicatorLights
+import org.firstinspires.ftc.teamcode.core.Alliance
 import org.firstinspires.ftc.teamcode.field.CellRole
+import org.firstinspires.ftc.teamcode.field.FieldMap
 import org.firstinspires.ftc.teamcode.field.HiveTracker
+import org.firstinspires.ftc.teamcode.field.HiveVoteFilter
 import org.firstinspires.ftc.teamcode.subsystem.Drive
 import org.firstinspires.ftc.teamcode.subsystem.Feeder
 import org.firstinspires.ftc.teamcode.subsystem.Intake
 import org.firstinspires.ftc.teamcode.subsystem.Shooter
 import org.firstinspires.ftc.teamcode.subsystem.Turret
+import org.firstinspires.ftc.teamcode.subsystem.Vision
+import org.firstinspires.ftc.teamcode.subsystem.VisionConfig
 import java.io.File
 
 /**
@@ -67,7 +73,8 @@ class BuilderAuto : LinearOpMode() {
         val feeder = Feeder(hardwareMap, shooter)
         val turret = Turret(hardwareMap)
         val intake = Intake(hardwareMap)
-        Robot.register(drive, shooter, feeder, turret, intake)
+        val vision = Vision(hardwareMap)
+        Robot.register(drive, shooter, feeder, turret, intake, vision)
         Robot.reset()
         tunables.error?.let { Robot.warn("tuning.json: $it") }
         Feedback.attach(gamepad1, IndicatorLights.fromConfig(hardwareMap))
@@ -127,6 +134,10 @@ class BuilderAuto : LinearOpMode() {
 
             val mechanisms = AutoMechanisms(follower, drive, shooter, feeder, turret, intake)
             val runner = PedroStepRunner(mechanisms, tracker!!, time, ::logLine)
+            val hiveVotes = HiveVoteFilter(alliance)
+            // Vision relocalization: never while the drive holds on a bad pose; during a DriveTo path
+            // only under the very-high-confidence vision.path* limits (and only if vision.relocalizeDuringPath).
+            Robot.scheduler.schedule(VisionRelocalize(vision, drive, { runner.pathActivity.active }, { drive.poseValid }))
             val ctx = AutoContext(alliance, config.startPosition) { matchClock.seconds() }
             val plan = AutoPlanCompiler.compile(config, runner, ctx)
             Robot.scheduler.schedule(plan)
@@ -136,6 +147,7 @@ class BuilderAuto : LinearOpMode() {
             while (opModeIsActive()) {
                 Robot.clearBulkCache()
                 Robot.read()
+                tracker?.let { feedHive(it, vision, hiveVotes, alliance, matchClock.seconds()) }
                 tracker?.update(matchClock.seconds())
                 Robot.update() // runs the scheduler once
                 Robot.write()
@@ -165,6 +177,23 @@ class BuilderAuto : LinearOpMode() {
     }
 
     private var tracker: HiveTracker? = null
+
+    /**
+     * Limelight tag sightings into the AUTO tracker (new frames only): every frame with one of our
+     * HIVE tags is a look (blocks the count flip), and the debounced UP/DOWN votes confirm or deny a TIP.
+     */
+    private fun feedHive(t: HiveTracker, vision: Vision, votes: HiveVoteFilter, alliance: Alliance, now: Double) {
+        val n = vision.observedTagCount
+        if (!VisionConfig.tagHeightsEnabled || !vision.usable || n == 0) return
+        for (i in 0 until n) {
+            if (FieldMap.tag(vision.observedTagIds[i])?.alliance == alliance) {
+                t.onVisionLook(now)
+                break
+            }
+        }
+        VisionConfig.hiveFilter(votes.config)
+        votes.onFrame(vision.observedTagIds, vision.observedTagZIn, vision.observedTagRangeIn, n, now, t)
+    }
 
     /** AUTO_END cue (once per match) plus the HIVE state for teleop. */
     private fun endOfAuto() {
