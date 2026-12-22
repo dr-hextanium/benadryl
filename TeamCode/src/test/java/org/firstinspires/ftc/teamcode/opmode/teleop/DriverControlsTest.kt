@@ -66,6 +66,19 @@ class DriverControlsTest {
     }
 
     @Test
+    fun crossHeldIsPollenAssistAndOperatorCrossIsNot() {
+        assertFalse(controls.pollenAssist)
+        gp1.cross = true; step()
+        assertTrue(controls.pollenAssist)
+        step()
+        assertTrue("held, not a tap", controls.pollenAssist)
+        gp1.cross = false; step()
+        assertFalse(controls.pollenAssist)
+        gp2.cross = true; step()
+        assertFalse(controls.pollenAssist)
+    }
+
+    @Test
     fun outtakeWinsOverIntake() {
         gp1.l2 = 1.0; step()
         assertEquals(IntakeMode.IN, controls.intakeMode)

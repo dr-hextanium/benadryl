@@ -21,7 +21,9 @@ import org.firstinspires.ftc.teamcode.field.AimSolver
 import org.firstinspires.ftc.teamcode.field.CellRole
 import org.firstinspires.ftc.teamcode.field.FieldMap
 import org.firstinspires.ftc.teamcode.field.FieldPose
+import org.firstinspires.ftc.teamcode.field.HiveTipDetector
 import org.firstinspires.ftc.teamcode.field.HiveTracker
+import org.firstinspires.ftc.teamcode.field.HiveVoteFilter
 import org.firstinspires.ftc.teamcode.field.StartSpot
 import org.firstinspires.ftc.teamcode.input.Pad
 import org.firstinspires.ftc.teamcode.subsystem.Depollinator
@@ -30,10 +32,13 @@ import org.firstinspires.ftc.teamcode.subsystem.Feeder
 import org.firstinspires.ftc.teamcode.subsystem.Guarded
 import org.firstinspires.ftc.teamcode.subsystem.Health
 import org.firstinspires.ftc.teamcode.subsystem.Intake
+import org.firstinspires.ftc.teamcode.subsystem.PollenAssist
 import org.firstinspires.ftc.teamcode.subsystem.Shooter
 import org.firstinspires.ftc.teamcode.subsystem.Turret
 import org.firstinspires.ftc.teamcode.subsystem.TurretMode
 import org.firstinspires.ftc.teamcode.subsystem.Vision
+import org.firstinspires.ftc.teamcode.subsystem.VisionConfig
+import org.firstinspires.ftc.teamcode.subsystem.VisionMode
 
 /**
  * Match teleop. One driver on gamepad1; gamepad2 is fallbacks and manual overrides only. The
@@ -64,6 +69,8 @@ abstract class DriverControlled : OpModeBase() {
     private lateinit var depollinator: Depollinator
     private lateinit var vision: Vision
     private lateinit var hive: HiveTracker
+    private lateinit var hiveVotes: HiveVoteFilter
+    private val tipDetector = HiveTipDetector()
     private lateinit var visionRelocalize: VisionRelocalize
 
     private val aimSolver = AimSolver()
@@ -113,6 +120,8 @@ abstract class DriverControlled : OpModeBase() {
         val saved = Globals.restoreHiveState((TeleopConfig.handoffMaxAgeSec * 1000).toLong())
         hiveRestored = saved != null
         if (saved != null) hive.restore(if (saved.startCellUp) CellRole.START_UP else CellRole.START_DOWN, saved.flips)
+        tipDetector.rebase(hive)
+        hiveVotes = HiveVoteFilter(alliance)
 
         val light = Devices.optional(hardwareMap, Servo::class.java, HardwareNames.Lights.LED)
         Feedback.attach(gamepad1, light?.let { IndicatorLights.goBilda(it) }, gamepad2)
@@ -140,9 +149,16 @@ abstract class DriverControlled : OpModeBase() {
         if (c.debugToggleRequested) debugTelemetry = !debugTelemetry
         applyOverrides(c)
 
-        // Drive
+        // Drive. POLLEN assist: hold cross to turn toward the nearest POLLEN while translating.
+        val assisting = c.pollenAssist && VisionConfig.pollenEnabled && Automation.enabled && vision.usable
+        vision.mode = if (assisting) VisionMode.POLLEN else VisionMode.TAGS
+        val assistTurn = if (assisting && vision.pollenFresh()) {
+            PollenAssist.turn(vision.pollen.txDeg, VisionConfig.assistKpPerDeg, VisionConfig.assistMaxTurn, VisionConfig.assistDeadbandDeg)
+        } else {
+            Double.NaN
+        }
         drive.slowMode = c.slow
-        drive.drive(c.forward, c.strafe, c.turn)
+        drive.drive(c.forward, c.strafe, PollenAssist.blend(c.turn, assistTurn, VisionConfig.assistOverride))
         if (c.headingResetRequested) {
             drive.resetHeading()
             Feedback.signal(FeedbackEvent.HEADING_RESET)
@@ -159,10 +175,12 @@ abstract class DriverControlled : OpModeBase() {
 
         // HIVE
         if (c.hiveToggleRequested) hive.manualToggle(now)
-        if (Automation.enabled && !vision.disabled && !vision.forceManual) {
-            for (i in 0 until vision.observedTagCount) hive.onTagObservation(vision.observedTagIds[i], vision.observedTagZIn[i], now)
+        if (Automation.enabled && vision.usable && vision.observedTagCount > 0) {
+            VisionConfig.hiveFilter(hiveVotes.config)
+            hiveVotes.onFrame(vision.observedTagIds, vision.observedTagZIn, vision.observedTagRangeIn, vision.observedTagCount, now, hive)
         }
         hive.update(now)
+        if (tipDetector.update(hive)) signalHiveTipped()
 
         // Aim
         aimSolver.solve(drive.x, drive.y, drive.headingRad, hive.upCell, aim, drive.velX, drive.velY)
@@ -243,6 +261,13 @@ abstract class DriverControlled : OpModeBase() {
         s.disabled = c.isDisabled(target)
     }
 
+    /**
+     * Our HIVE just TIPPED (seen by vision): the aim target switched CELLS. There is no dedicated
+     * feedback event yet (feedback/ is owned elsewhere); a single blue tap is the least confusing
+     * existing cue. Swap in a HIVE_TIPPED event here once it exists.
+     */
+    private fun signalHiveTipped() = Feedback.signal(FeedbackEvent.HEADING_RESET)
+
     private fun relocalizePose(): FieldPose = FieldMap.forAlliance(
         alliance,
         FieldPose(TeleopConfig.relocalizeX, TeleopConfig.relocalizeY, Math.toRadians(TeleopConfig.relocalizeHeadingDeg)),
@@ -281,7 +306,8 @@ abstract class DriverControlled : OpModeBase() {
         val role = if (hive.upRole == CellRole.START_UP) "start-up" else "start-down"
         t.addLine(
             "Hive up $role ${hive.upCell.fieldSide}  conf ${hive.confidence(nowSec())}  shots ${hive.shotsInCell}" +
-                if (hive.conflict) "  vision disagrees" else "",
+                (if (hive.conflict) "  vision disagrees" else "") +
+                (if (!vision.usable) "  no vision" else ""),
         )
         t.addLine("Faults: ${faults()}")
         t.addLine("Loop %.0f Hz  worst %.0f ms".format(loopTimer.hz, loopTimer.worstMs))
@@ -303,7 +329,7 @@ abstract class DriverControlled : OpModeBase() {
 
     private companion object {
         val CONTROL_HINT = arrayOf(
-            "L2 intake  L1 unjam  R2 hold SHOOT  R1 slow  hold R3 heading  hold L3 relocalize",
+            "L2 intake  L1 unjam  R2 hold SHOOT  R1 slow  hold R3 heading  hold L3 relocalize  hold X pollen",
             "Square aim AIM/FIXED/MANUAL  Triangle arm  dpad L/R turret trim, U/D rpm trim",
             "gp2: L1+btn manual, R1+btn off, dpad U/D FAR/NEAR, Triangle hive, Share clear",
         )

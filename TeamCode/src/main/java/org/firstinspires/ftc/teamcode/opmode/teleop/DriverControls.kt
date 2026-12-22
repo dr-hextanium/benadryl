@@ -130,6 +130,10 @@ class DriverControls(private val driver: Pad, private val operator: Pad) {
     var relocalizeRequested = false
         private set
 
+    /** Cross held: rotate toward the nearest POLLEN while the left stick translates (when POLLEN vision is on). */
+    var pollenAssist = false
+        private set
+
     // ---- scoring (gamepad1) ----
     var intakeMode = IntakeMode.STOP
         private set
@@ -241,6 +245,7 @@ class DriverControls(private val driver: Pad, private val operator: Pad) {
         strafe = -p.leftStick.x.value
         turn = -p.rightStick.x.value
         slow = p.r1.isDown
+        pollenAssist = p.cross.isDown
         headingResetRequested = headingResetHold.update(p.r3.isDown, true, nowSec, TeleopConfig.resetHoldSec)
         relocalizeRequested = relocalizeHold.update(p.l3.isDown, true, nowSec, TeleopConfig.resetHoldSec)
 
