@@ -16,6 +16,7 @@ class VisionLogicTest {
     private fun limits() = RelocalizeLimits(
         minTags = 1, singleTagMaxDistIn = 48.0, maxAvgTagDistIn = 100.0, maxLatencyMs = 80.0,
         maxStalenessMs = 150.0, maxSpeedInPerSec = 4.0, maxTurnDegPerSec = 20.0, maxCorrectionIn = 24.0,
+        maxHeadingCorrectionDeg = 10.0,
     )
 
     private fun accept(
@@ -24,8 +25,9 @@ class VisionLogicTest {
         allUp: Boolean = true,
         speed: Double = 0.0,
         correction: Double = 3.0,
+        headingErr: Double = 1.0,
         l: RelocalizeLimits = limits(),
-    ) = VisionGate.accept(true, tags, dist, allUp, 30.0, 20.0, speed, 0.0, correction, l)
+    ) = VisionGate.accept(true, tags, dist, allUp, 30.0, 20.0, speed, 0.0, correction, headingErr, l)
 
     // ---- relocalization gate ----
 
@@ -41,6 +43,13 @@ class VisionLogicTest {
         assertFalse(accept(tags = 2, dist = Double.NaN))
     }
 
+    @Test fun headingOutliersReject() {
+        assertFalse("3 in / 30 deg is a bad solve", accept(correction = 3.0, headingErr = 30.0))
+        assertFalse(accept(headingErr = -11.0))
+        assertFalse(accept(headingErr = Double.NaN))
+        assertTrue(accept(headingErr = -9.0))
+    }
+
     @Test fun outliersAndMotionReject() {
         assertFalse(accept(correction = 30.0))
         assertFalse(accept(correction = Double.NaN))
@@ -50,7 +59,9 @@ class VisionLogicTest {
     @Test fun pathLimitsAreStricter() {
         val path = limits().apply {
             minTags = 2; maxAvgTagDistIn = 60.0; maxCorrectionIn = 4.0; maxSpeedInPerSec = 12.0
+            maxHeadingCorrectionDeg = 3.0
         }
+        assertFalse(accept(tags = 2, dist = 50.0, headingErr = 5.0, l = path))
         assertTrue(accept(tags = 2, dist = 50.0, speed = 10.0, correction = 3.0, l = path))
         assertFalse(accept(tags = 1, dist = 30.0, speed = 10.0, l = path))
         assertFalse(accept(tags = 3, dist = 70.0, l = path))
@@ -63,6 +74,7 @@ class VisionLogicTest {
         assertTrue(l.minTags >= VisionConfig.minTags)
         assertTrue(l.maxCorrectionIn <= VisionConfig.maxCorrectionIn)
         assertTrue(l.maxAvgTagDistIn <= VisionConfig.maxAvgTagDistIn)
+        assertTrue(l.maxHeadingCorrectionDeg <= VisionConfig.maxHeadingCorrectionDeg)
         assertFalse(VisionConfig.relocalizeDuringPath)
         assertFalse(VisionConfig.useMt2)
     }

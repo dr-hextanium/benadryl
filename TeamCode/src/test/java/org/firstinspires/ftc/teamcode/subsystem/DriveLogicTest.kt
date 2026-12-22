@@ -75,8 +75,8 @@ class DriveLogicTest {
     @Test fun visionGate() {
         fun gate(tags: Int = 2, speed: Double = 1.0, correction: Double = 3.0, latency: Double = 30.0) =
             VisionGate.accept(
-                true, tags, 40.0, true, latency, 20.0, speed, 5.0, correction,
-                RelocalizeLimits(1, 48.0, 100.0, 80.0, 150.0, 4.0, 20.0, 24.0),
+                true, tags, 40.0, true, latency, 20.0, speed, 5.0, correction, 1.0,
+                RelocalizeLimits(1, 48.0, 100.0, 80.0, 150.0, 4.0, 20.0, 24.0, 10.0),
             )
         assertTrue(gate())
         assertFalse(gate(tags = 0))

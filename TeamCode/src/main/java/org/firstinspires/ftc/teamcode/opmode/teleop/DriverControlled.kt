@@ -175,7 +175,7 @@ abstract class DriverControlled : OpModeBase() {
 
         // HIVE
         if (c.hiveToggleRequested) hive.manualToggle(now)
-        if (Automation.enabled && vision.usable && vision.observedTagCount > 0) {
+        if (Automation.enabled && VisionConfig.tagHeightsEnabled && vision.usable && vision.observedTagCount > 0) {
             VisionConfig.hiveFilter(hiveVotes.config)
             hiveVotes.onFrame(vision.observedTagIds, vision.observedTagZIn, vision.observedTagRangeIn, vision.observedTagCount, now, hive)
         }

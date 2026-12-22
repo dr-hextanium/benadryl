@@ -67,10 +67,14 @@ Failsafes:
 - 2+ tags, or 1 tag closer than `vision.singleTagMaxDistIn` (48 in avg distance); avg distance
   under `vision.maxAvgTagDistIn` (100 in).
 - Latency under 80 ms, staleness under 150 ms, robot under 4 in/s and 20 deg/s.
-- Correction under `vision.maxCorrectionIn` (24 in, outlier rejection vs odometry) and over
-  1 in or 2 deg (else it only adds jitter). At most one per second.
+- Correction under `vision.maxCorrectionIn` (24 in) and heading within
+  `vision.maxHeadingCorrectionDeg` (10 deg) of odometry (outlier rejection; the Pinpoint IMU
+  heading is trusted over a wild solve), and over 1 in or (multi-tag) 2 deg, else it only adds
+  jitter. At most one per second.
+- A single-tag solve moves x/y only and keeps the odometry heading (one 3.25 in tag's yaw is
+  noisier than the IMU). Multi-tag solves set the heading too.
 - During a Pedro path: refused unless `vision.relocalizeDuringPath`, then 2+ tags, under 60 in,
-  correction under 4 in, under 12 in/s.
+  correction under 4 in and 3 deg, under 12 in/s.
 
 ## Slot 0: AprilTag pipeline
 
@@ -89,7 +93,7 @@ http://172.29.0.1:5801 over USB):
 | Standard | Detector downscale | 1 (raise to 2 if fps drops under 30) |
 | Standard | ID filter | 30-45 (only the HIVE tags) |
 | Standard | Quality threshold | default; raise if phantom tags appear |
-| Advanced / 3D | Full 3D targeting | ON (fills per-tag camera-space poses, needed for TIP detection) |
+| Advanced / 3D | Full 3D targeting | ON (fills per-tag camera-space poses; TIP detection AND relocalization need them, since the all-UP check reads them) |
 | Advanced / 3D | Field map | `config/biobuzz.fmap` (upload in the UI, or press cross in Limelight Check) |
 | Advanced / 3D | MegaTag2 | not needed (code keeps `vision.useMt2` off) |
 
@@ -173,7 +177,9 @@ Run **Util > Limelight Check** (never drives; press start so vision reads).
    shows `z` within 2 in of 49.8 (UP) or 35.5 (DOWN), and the right UP/DOWN word for that CELL.
    A steady offset of 2 in or more means the mount is off: adjust `vision.camPitchDeg` (1 deg
    moves z by about 0.6 in per 35 in of range) or `vision.camHeightIn`, not the tolerance.
-   Repeat at 60 in and from both sides of the field.
+   Repeat at 60 in and from both sides of the field. If the error changes with where the tag sits
+   in the image (top vs bottom) instead of staying constant, suspect the camera-space Y sign
+   (code assumes +Y down), not the mount: stop and report.
 4. **Botpose.** Place the robot on a tape-measured spot (for example the L3 relocalize spot)
    with only UP tags in view. `all-up true`, `MT1 true`, and the vision pose within 2 in and
    2 deg of the known spot. If x/y are right but the robot reads far off in height or tilt, the
@@ -181,9 +187,16 @@ Run **Util > Limelight Check** (never drives; press start so vision reads).
    the field map frame is wrong: stop and report (do not hand-edit the map).
 5. **DOWN rejection.** With a DOWN CELL's tags in view, `all-up false` and odometry is never
    snapped (square still lets you copy the pose by hand for comparison only).
-6. **TIP.** In teleop, tip the HIVE by hand (field reset only) while the camera watches: within
-   about half a second the driver's HIVE line flips and a single blue tap plays once. Press
-   gamepad2 triangle: it flips back and stays (manual wins), no tap.
+6. **TIP.** Expect a delay, not an instant flip. From the red shooting side (camera around
+   y = 35 to 40), the tipped CELL's tags drop to 35.5 in and turn to face the center line, about
+   70 deg off the camera axis and partly behind the CELL body; the new UP CELL's tags face the far
+   wall. So vision usually confirms a TIP only once the robot sees a CELL from a better angle.
+   Test it: tip the HIVE by hand (field reset only), then in Limelight Check note which tag lines
+   appear and their UP/DOWN calls (a) from the real shooting spot and (b) at the HIVE frame foot,
+   and record which spots see DOWN tags. In teleop the driver's HIVE line flips and one blue
+   tap plays once vision confirms. Press gamepad2 triangle: it flips back and stays (manual
+   wins), no tap. Do not rely on vision to retarget mid-volley: the driver's triangle and the
+   shot count stay the primary TIP signal.
 7. **MT2 (before ever turning `vision.useMt2` on).** Drive a square with `useMt2` on in Limelight
    Check and compare MT1 vs MT2 at rest at four headings; MT2 must agree within 2 in. It depends
    on the yaw sign and offset the code uploads (`FtcFieldFrame.pedroToFtcHeading`).

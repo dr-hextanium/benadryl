@@ -66,6 +66,8 @@ object VisionConfig {
     @JvmField var maxTurnDegPerSec = 20.0
     /** Vision pose farther than this from odometry is rejected as an outlier. */
     @JvmField var maxCorrectionIn = 24.0
+    /** Vision heading farther than this from odometry (Pinpoint IMU) is rejected as an outlier. */
+    @JvmField var maxHeadingCorrectionDeg = 10.0
     /**
      * Corrections smaller than both of these are skipped (odometry already agrees; applying them
      * only adds jitter). Translation in inches, heading in degrees.
@@ -82,9 +84,10 @@ object VisionConfig {
     @JvmField var pathMaxSpeedInPerSec = 12.0
     @JvmField var pathMaxTurnDegPerSec = 30.0
     @JvmField var pathMaxCorrectionIn = 4.0
+    @JvmField var pathMaxHeadingCorrectionDeg = 3.0
 
     // ---- HIVE tip detection ----
-    /** Feed tag heights to the HIVE tracker (needs "send full targets" / fiducial results in the pipeline). */
+    /** Feed tag heights to the HIVE tracker. Heights are always measured (relocalization needs them). */
     @JvmField var tagHeightsEnabled = true
     @JvmField var tagHeightToleranceIn = 4.0
     @JvmField var tagMaxRangeIn = 120.0
@@ -127,6 +130,7 @@ object VisionConfig {
         Tunables.register("vision.maxSpeedInPerSec", ::maxSpeedInPerSec)
         Tunables.register("vision.maxTurnDegPerSec", ::maxTurnDegPerSec)
         Tunables.register("vision.maxCorrectionIn", ::maxCorrectionIn)
+        Tunables.register("vision.maxHeadingCorrectionDeg", ::maxHeadingCorrectionDeg)
         Tunables.register("vision.minCorrectionIn", ::minCorrectionIn)
         Tunables.register("vision.minCorrectionDeg", ::minCorrectionDeg)
         Tunables.register("vision.relocalizeCooldownMs", ::relocalizeCooldownMs)
@@ -136,6 +140,7 @@ object VisionConfig {
         Tunables.register("vision.pathMaxSpeedInPerSec", ::pathMaxSpeedInPerSec)
         Tunables.register("vision.pathMaxTurnDegPerSec", ::pathMaxTurnDegPerSec)
         Tunables.register("vision.pathMaxCorrectionIn", ::pathMaxCorrectionIn)
+        Tunables.register("vision.pathMaxHeadingCorrectionDeg", ::pathMaxHeadingCorrectionDeg)
         Tunables.register("vision.tagHeightsEnabled", ::tagHeightsEnabled)
         Tunables.register("vision.tagHeightToleranceIn", ::tagHeightToleranceIn)
         Tunables.register("vision.tagMaxRangeIn", ::tagMaxRangeIn)
@@ -168,6 +173,8 @@ object VisionConfig {
         into.maxSpeedInPerSec = if (duringPath) pathMaxSpeedInPerSec else maxSpeedInPerSec
         into.maxTurnDegPerSec = if (duringPath) pathMaxTurnDegPerSec else maxTurnDegPerSec
         into.maxCorrectionIn = if (duringPath) minOf(maxCorrectionIn, pathMaxCorrectionIn) else maxCorrectionIn
+        into.maxHeadingCorrectionDeg =
+            if (duringPath) minOf(maxHeadingCorrectionDeg, pathMaxHeadingCorrectionDeg) else maxHeadingCorrectionDeg
     }
 
     fun hiveFilter(into: HiveVoteFilter.Config) {
@@ -211,7 +218,7 @@ class Vision(
     private val switcher = PipelineSwitcher()
     private val fallbackSignal = FallbackSignal()
     private val mount = CameraMount(0.0, 0.0, 0.0, 0.0)
-    private val limits = RelocalizeLimits(1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    private val limits = RelocalizeLimits(1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     private val pollenScratch = PollenSighting()
     private val colorTx = DoubleArray(MAX_COLOR_TARGETS)
     private val colorTy = DoubleArray(MAX_COLOR_TARGETS)
@@ -297,14 +304,23 @@ class Vision(
         if ((clock.seconds() - lastRelocalizeSec) * 1000.0 < VisionConfig.relocalizeCooldownMs) return false
         VisionConfig.limits(limits, pathActive)
         val correctionIn = hypot(botpose.x() - odometry.x(), botpose.y() - odometry.y())
+        val headingErrorDeg = VisionGate.headingErrorDeg(botpose.heading(), odometry.heading())
         return VisionGate.accept(
             hasPose, tagCount, avgTagDistIn, allTagsUp, latencyMs, stalenessMs, speedInPerSec,
-            Math.toDegrees(turnRadPerSec), correctionIn, limits,
+            Math.toDegrees(turnRadPerSec), correctionIn, headingErrorDeg, limits,
         ) && VisionGate.worthApplying(
-            correctionIn, VisionGate.headingErrorDeg(botpose.heading(), odometry.heading()),
+            correctionIn, if (tagCount >= 2) headingErrorDeg else 0.0,
             VisionConfig.minCorrectionIn, VisionConfig.minCorrectionDeg,
         )
     }
+
+    /**
+     * The pose to apply after [shouldRelocalize] passed: the vision x/y, and the vision heading
+     * only for a multi-tag solve. A single 3.25 in tag's yaw is noisier than the Pinpoint IMU, so
+     * then the odometry heading is kept.
+     */
+    fun relocalizePose(odometryHeadingRad: Double): Pose =
+        if (tagCount >= 2) botpose else Pose(botpose.x(), botpose.y(), odometryHeadingRad)
 
     fun markRelocalized() {
         lastRelocalizeSec = clock.seconds()
@@ -380,15 +396,17 @@ class Vision(
             readThrottle.periodSec = VisionConfig.readPeriodMs / 1000.0
             if (!readThrottle.ready(now)) return
 
-            val wantIndex = if (mode == VisionMode.POLLEN) VisionConfig.colorPipeline else VisionConfig.pipeline
-            switcher.retrySec = VisionConfig.pipelineRetryMs / 1000.0
-            if (switcher.want(wantIndex, now)) ll.pipelineSwitch(wantIndex)
-
             val result = ll.latestResult
             watchdog.noDataMs = VisionConfig.noDataMs
             watchdog.frozenMs = VisionConfig.frozenMs
             watchdog.recoverMs = VisionConfig.recoverMs
             watchdog.update(now, ll.isConnected, ll.timeSinceLastUpdate.toDouble(), result?.timestamp ?: Double.NaN)
+
+            // pipelineSwitch is a blocking HTTP call: never send it to a camera that is not answering.
+            // A request made while the link is down goes out on the first good read after.
+            val wantIndex = if (mode == VisionMode.POLLEN) VisionConfig.colorPipeline else VisionConfig.pipeline
+            switcher.retrySec = VisionConfig.pipelineRetryMs / 1000.0
+            if (watchdog.state == VisionWatchdog.State.OK && switcher.want(wantIndex, now)) ll.pipelineSwitch(wantIndex)
             if (watchdog.state == VisionWatchdog.State.OK && result != null) everLinked = true
             // Only a camera that worked and then dropped signals; one still booting at init does not.
             fallbackSignal.update(everLinked && !watchdog.usable)
@@ -458,7 +476,7 @@ class Vision(
     private fun readTags(result: LLResult, now: Double) {
         pollen.clear()
         VisionConfig.mount(mount)
-        if (VisionConfig.tagHeightsEnabled) latchTags(result)
+        latchTags(result) // always: relocalization needs the UP check even with the HIVE feed off
         allTagsUp = HiveTagClassifier.allMappedTagsUp(observedTagIds, observedTagZIn, observedTagCount, VisionConfig.tagHeightToleranceIn)
         tagCount = result.botposeTagCount
         avgTagDistIn = result.botposeAvgDist * M_TO_IN

@@ -32,7 +32,7 @@ class VisionRelocalize @JvmOverloads constructor(
     override fun execute() {
         vision.setRobotHeading(drive.headingRad)
         if (vision.shouldRelocalize(drive.pose, drive.speedInPerSec, drive.angularVelRadPerSec, pathActive())) {
-            drive.relocalize(vision.botpose)
+            drive.relocalize(vision.relocalizePose(drive.headingRad))
             vision.markRelocalized()
         }
     }

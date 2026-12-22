@@ -232,6 +232,8 @@ class RelocalizeLimits(
     @JvmField var maxSpeedInPerSec: Double,
     @JvmField var maxTurnDegPerSec: Double,
     @JvmField var maxCorrectionIn: Double,
+    /** Heading disagreement with odometry (IMU) above this rejects the solve as an outlier. */
+    @JvmField var maxHeadingCorrectionDeg: Double,
 )
 
 /**
@@ -250,6 +252,7 @@ object VisionGate {
         speedInPerSec: Double,
         turnDegPerSec: Double,
         correctionIn: Double,
+        headingErrorDeg: Double,
         limits: RelocalizeLimits,
     ): Boolean =
         valid && allTagsUp &&
@@ -260,7 +263,8 @@ object VisionGate {
             stalenessMs.isFinite() && stalenessMs <= limits.maxStalenessMs &&
             speedInPerSec.isFinite() && speedInPerSec <= limits.maxSpeedInPerSec &&
             turnDegPerSec.isFinite() && abs(turnDegPerSec) <= limits.maxTurnDegPerSec &&
-            correctionIn.isFinite() && correctionIn <= limits.maxCorrectionIn
+            correctionIn.isFinite() && correctionIn <= limits.maxCorrectionIn &&
+            headingErrorDeg.isFinite() && abs(headingErrorDeg) <= limits.maxHeadingCorrectionDeg
 
     /**
      * True when the correction is big enough to be worth applying: at least [minCorrectionIn]
