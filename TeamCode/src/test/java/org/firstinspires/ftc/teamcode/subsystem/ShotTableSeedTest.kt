@@ -40,6 +40,16 @@ class ShotTableSeedTest {
         }
     }
 
+    @Test fun unmeasuredRpmUsesTheOffAxisWindow() {
+        val model = ShotEnvelope.model
+        val table = ShooterConfig.buildShotTable()
+        val d = 70.0
+        val offAxis = model.flywheelRpm(d, 40.0)
+        assertTrue(offAxis.isFinite())
+        assertTrue(abs(offAxis - model.flywheelRpm(d, 0.0)) > 1.0)
+        assertEquals(offAxis, ShooterConfig.rpmForDistance(table, d, 40.0), 1e-9)
+    }
+
     @Test fun measuredSlotsDriveTheRpm() {
         ShooterConfig.lutD0 = 50.0
         ShooterConfig.lutRpm0 = 2777.0

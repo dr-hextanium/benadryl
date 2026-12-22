@@ -197,7 +197,7 @@ abstract class DriverControlled : OpModeBase() {
 
         // Shooter and gate
         if (c.wantsSpin) {
-            shooter.spinTo(c.shotRpm(shooter.rpmForDistance(aim.distanceIn, c.preset), shooter.rpmFor(c.preset), aimValid))
+            shooter.spinTo(c.shotRpm(shooter.rpmForDistance(aim.distanceIn, c.preset, aim.approachDeg), shooter.rpmFor(c.preset), aimValid))
         } else {
             shooter.stopShot()
         }

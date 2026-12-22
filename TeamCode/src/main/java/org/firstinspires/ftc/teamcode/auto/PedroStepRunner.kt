@@ -265,7 +265,7 @@ class ShootPhase(
         // Never launch outside the shot envelope: the shot model has no robust rpm window there.
         val valid = follower.poseValid && solution.valid && ShotEnvelope.contains(follower.x, follower.y, cell)
         m.turret.aimAt(Math.toDegrees(solution.fieldRad), Math.toDegrees(h), valid)
-        m.shooter.spinForDistance(if (valid) solution.distanceIn else Double.NaN, ShotPreset.NEAR)
+        m.shooter.spinForDistance(if (valid) solution.distanceIn else Double.NaN, ShotPreset.NEAR, solution.approachDeg)
 
         val still = follower.speedInPerSec <= AutoTiming.shootMaxSpeedInPerSec &&
             Math.abs(follower.turnRateRadPerSec) <= Math.toRadians(AutoTiming.shootMaxTurnDegPerSec)

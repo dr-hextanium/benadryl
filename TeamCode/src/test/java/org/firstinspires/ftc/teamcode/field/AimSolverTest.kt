@@ -25,6 +25,14 @@ class AimSolverTest {
         assertEquals(PI / 2, s.fieldRad, 1e-9)
         assertEquals(0.0, s.turretDeg, 1e-9)
         assertEquals(56.2 - 10.6, s.distanceIn, 1e-9) // measured from the pivot, 0.6 in forward
+        assertEquals(0.0, s.approachDeg, 1e-6)
+    }
+
+    @Test
+    fun approachAngleIsReportedForTheRpmLookup() {
+        // 30 in to the side of the opening's axis, 40 in out: approach = atan(30 / 40).
+        val s = solver.solve(59.26 + 30.0 - 0.6, 56.2 - 40.0, 0.0, redUp, out)
+        assertEquals(Math.toDegrees(Math.atan2(30.0, 40.0)), s.approachDeg, 1e-6)
     }
 
     @Test

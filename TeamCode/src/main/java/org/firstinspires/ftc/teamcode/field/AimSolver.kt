@@ -68,6 +68,7 @@ class AimSolver @JvmOverloads constructor(@JvmField val config: Config = Config(
             out.fieldRad = Double.NaN
             out.turretDeg = Double.NaN
             out.distanceIn = Double.NaN
+            out.approachDeg = Double.NaN
             out.onOpeningSide = false
             out.inRange = false
             out.withinTurretLimits = false
@@ -121,6 +122,7 @@ class AimSolver @JvmOverloads constructor(@JvmField val config: Config = Config(
             approachDeg = Math.toDegrees(acos(cosApproach.coerceIn(-1.0, 1.0)))
             cosApproach > 0.0 && cosApproach >= cos(Math.toRadians(c.maxApproachDeg))
         }
+        out.approachDeg = approachDeg
         out.inRange = out.onOpeningSide && c.model.isLegal(dist, approachDeg)
         out.withinTurretLimits = reachable(out.turretDeg)
         out.status = when {
@@ -156,6 +158,11 @@ class AimSolution {
     @JvmField var fieldRad = Double.NaN
     @JvmField var turretDeg = Double.NaN
     @JvmField var distanceIn = Double.NaN
+    /**
+     * Angle between the horizontal shot and the opening's outward normal, degrees (0 = straight
+     * on). The shot model's rpm window depends on it, so the shooter speed lookup takes it too.
+     */
+    @JvmField var approachDeg = Double.NaN
     @JvmField var posePlausible = false
     @JvmField var onOpeningSide = false
     @JvmField var inRange = false

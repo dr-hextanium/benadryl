@@ -296,13 +296,19 @@ object ShooterConfig {
     private fun slotSet(d: Double, rpm: Double) = d > 0.0 && rpm > 0.0 && d.isFinite() && rpm.isFinite()
 
     /**
-     * Flywheel rpm for [distanceIn]: [table] once a slot is measured, else the shot model's window
-     * center directly (straight on). The seed table's straight lines between 6 points would cut
-     * across the curved rpm-vs-distance of the model at close range. NaN when neither has one.
+     * Flywheel rpm for [distanceIn]: [table] once a slot is measured (distance only), else the shot
+     * model's window center directly, at [approachDeg] off the opening's axis (0 = straight on;
+     * off-axis windows differ). The seed table's straight lines between 6 points would cut across
+     * the curved rpm-vs-distance of the model at close range. NaN when neither has one.
      * Allocation-free.
      */
-    fun rpmForDistance(table: ShotTable, distanceIn: Double): Double =
-        if (hasMeasuredTable()) table.velocityAt(distanceIn) else ShotEnvelope.model.flywheelRpm(distanceIn)
+    @JvmOverloads
+    fun rpmForDistance(table: ShotTable, distanceIn: Double, approachDeg: Double = 0.0): Double =
+        if (hasMeasuredTable()) {
+            table.velocityAt(distanceIn)
+        } else {
+            ShotEnvelope.model.flywheelRpm(distanceIn, if (approachDeg.isFinite()) approachDeg else 0.0)
+        }
 
     /**
      * Table from the lut slots, or the physics seed ([ShotEnvelope]) while no slot is set (shown
@@ -455,12 +461,19 @@ class Shooter(
     fun spinTo(preset: ShotPreset) = spinTo(rpmFor(preset))
 
     /** Speed for [distanceIn] ([ShooterConfig.rpmForDistance]); [fallback]'s when there is none. */
-    fun spinForDistance(distanceIn: Double, fallback: ShotPreset = ShotPreset.NEAR) =
-        spinTo(rpmForDistance(distanceIn, fallback))
+    fun spinForDistance(distanceIn: Double, fallback: ShotPreset = ShotPreset.NEAR, approachDeg: Double = 0.0) =
+        spinTo(rpmForDistance(distanceIn, fallback, approachDeg))
 
-    /** Speed for [distanceIn] ([ShooterConfig.rpmForDistance]), or [fallback]'s speed when there is none. */
-    fun rpmForDistance(distanceIn: Double, fallback: ShotPreset = ShotPreset.NEAR): Double {
-        val rpm = if (distanceIn.isFinite() && distanceIn > 0.0) ShooterConfig.rpmForDistance(shotTable, distanceIn) else Double.NaN
+    /**
+     * Speed for [distanceIn] at [approachDeg] off the opening's axis ([ShooterConfig.rpmForDistance]),
+     * or [fallback]'s speed when there is none.
+     */
+    fun rpmForDistance(distanceIn: Double, fallback: ShotPreset = ShotPreset.NEAR, approachDeg: Double = 0.0): Double {
+        val rpm = if (distanceIn.isFinite() && distanceIn > 0.0) {
+            ShooterConfig.rpmForDistance(shotTable, distanceIn, approachDeg)
+        } else {
+            Double.NaN
+        }
         return if (rpm.isFinite() && rpm > 0.0) rpm else rpmFor(fallback)
     }
 
