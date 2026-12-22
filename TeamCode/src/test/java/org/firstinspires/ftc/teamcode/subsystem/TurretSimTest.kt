@@ -161,6 +161,21 @@ class TurretSimTest {
         assertTrue(sawJam)
     }
 
+    @Test fun obstructionAfterAgreeingAtCenterIsAJamThatBlocksTheFeed() {
+        TurretConfig.fixedDeg = 0.0
+        startAt(0.0)
+        run(1.0)
+        assertFalse(turret.feedback.tracked)
+        blocked = true
+        TurretConfig.fixedDeg = 15.0
+        var openWhileBlocked = false
+        run(1.0) { openWhileBlocked = openWhileBlocked || (turret.atTarget && abs(actualDeg - turret.goalDeg) > 5.0) }
+        assertTrue(sawJam)
+        assertFalse(turret.feedbackRejected)
+        assertFalse("feed gate opened on a blocked turret", openWhileBlocked)
+        assertFalse(turret.atTarget)
+    }
+
     @Test fun wrongAnalogInversionIsImplausibleWithAHintNotAJam() {
         wireMirrored = true
         TurretConfig.fixedDeg = 0.0

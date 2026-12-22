@@ -28,7 +28,9 @@ class TurretFeedbackMonitorTest {
             t += 0.02
             val reading = v?.invoke() ?: volts(actualDeg)
             val expected = TurretFeedbackMonitor.expectedVolts(commandDeg, zero, ratio, false, false, 3.3)
-            m.update(t, reading, expected, measured(reading, commandDeg), commandDeg, estimateDeg)
+            // As the Turret does: is the reading the command's mirror image?
+            val mirrored = TurretFeedbackMonitor.looksMirrored(reading / 3.3 * 360.0, zero, ratio, false, commandDeg, m.params.toleranceDeg)
+            m.update(t, reading, expected, measured(reading, commandDeg), commandDeg, estimateDeg, mirrored)
         }
     }
 
@@ -69,7 +71,7 @@ class TurretFeedbackMonitorTest {
         assertFalse(m.tracked)
         run(1.5, 40.0, 40.0, v = { mirrored(40.0) })
         assertEquals(TurretFeedbackFault.IMPLAUSIBLE, m.fault)
-        assertEquals(TurretFeedbackHint.MISMATCH, m.hint)
+        assertEquals(TurretFeedbackHint.MIRRORED, m.hint)
         assertFalse(m.jammed)
         assertTrue(
             TurretFeedbackMonitor.looksMirrored(mirrored(40.0) / 3.3 * 360.0, zero, ratio, false, 40.0, 5.0),
@@ -187,6 +189,31 @@ class TurretFeedbackMonitorTest {
         assertFalse(m.jammed)
         run(0.8, 60.0, 30.0)
         assertTrue(m.jammed)
+    }
+
+    @Test fun blockedAfterOneAgreementIsAJamNotImplausible() {
+        // Agreed at center only (not tracked yet), then something blocks the turret short of 15 deg.
+        run(0.6, 0.0, 0.0)
+        assertFalse(m.tracked)
+        run(0.8, 15.0, 0.0)
+        assertTrue("a real obstruction must block the feed", m.jammed)
+        assertFalse(m.rejected)
+    }
+
+    @Test fun blockedAfterOneAgreementWithNoiseFreeReadingIsAJamNotFrozen() {
+        val stuck = TurretFeedbackMonitor.expectedVolts(0.0, zero, ratio, false, false, 3.3)
+        run(0.6, 0.0, 0.0, v = { stuck })
+        var sawJam = false
+        var cmd = 0.0
+        val end = t + 1.5
+        while (t < end) {
+            t += 0.02
+            if (!m.jammed) cmd = minOf(30.0, cmd + 7.2) else cmd = 0.0
+            m.update(t, stuck, 0.0, measured(stuck, cmd), cmd, cmd)
+            sawJam = sawJam || m.jammed
+        }
+        assertTrue(sawJam)
+        assertFalse(m.fault == TurretFeedbackFault.FROZEN)
     }
 
     @Test fun resetClearsRejection() {

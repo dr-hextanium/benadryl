@@ -89,7 +89,7 @@ object TurretConfig {
      * one angle only (usually center), and is caught as IMPLAUSIBLE off it.
      */
     @JvmField var analogTrackMinDeg = 30.0
-    /** Settled, reading tracked before, now beyond [analogToleranceDeg] for this long: jammed. */
+    /** Settled, reading agreed before (not mirrored), now beyond [analogToleranceDeg] for this long: jammed. */
     @JvmField var jamMs = 300.0
     /** On a jam, hold the measured angle (stop pushing) this long, then retry. */
     @JvmField var jamHoldMs = 750.0
@@ -186,7 +186,7 @@ fun TurretConfig.feedbackParams(into: TurretFeedbackMonitor.Params) {
  * nearest limit for targets behind), then a slew limit, then a [0, 1] clamp.
  * Failsafes: one servo missing runs on the other ([Health.DEGRADED]); both missing
  * [Health.ABSENT]. Feedback ([TurretFeedbackMonitor]): no device, NaN, stuck at a rail, frozen
- * while commanded, or never agreeing with the command -> open loop from then on, FALLBACK_ENGAGED
+ * while commanded, never agreeing with the command, or mirroring it -> open loop from then on, FALLBACK_ENGAGED
  * once. With trusted feedback, [atTarget] (the feed gate) uses the measured angle, and a jam
  * (measured stops short of a settled command) holds the measured angle, reports [Health.FAULT],
  * signals TURRET_JAM, blocks [atTarget], and retries after [TurretConfig.jamHoldMs]; after
@@ -459,14 +459,13 @@ class Turret(
             commandDeg, TurretConfig.analogZeroServoDeg, TurretConfig.ratio, TurretConfig.inverted,
             TurretConfig.analogInverted, TurretConfig.analogMaxVoltage,
         )
-        feedback.update(now, volts, expected, measuredDeg, commandDeg, estimatedDeg)
+        val mirrored = TurretFeedbackMonitor.looksMirrored(
+            encoder.angleDeg, TurretConfig.analogZeroServoDeg, TurretConfig.ratio, TurretConfig.inverted,
+            commandDeg, TurretConfig.analogToleranceDeg,
+        )
+        feedback.update(now, volts, expected, measuredDeg, commandDeg, estimatedDeg, mirrored)
         if (feedbackRejected) {
-            if (feedback.fault == TurretFeedbackFault.IMPLAUSIBLE && feedback.hint == TurretFeedbackHint.MISMATCH &&
-                TurretFeedbackMonitor.looksMirrored(
-                    encoder.angleDeg, TurretConfig.analogZeroServoDeg, TurretConfig.ratio, TurretConfig.inverted,
-                    commandDeg, TurretConfig.analogToleranceDeg,
-                )
-            ) {
+            if (feedback.fault == TurretFeedbackFault.IMPLAUSIBLE && feedback.hint == TurretFeedbackHint.MISMATCH && mirrored) {
                 feedback.hint = TurretFeedbackHint.MIRRORED
             }
             measuredDeg = Double.NaN

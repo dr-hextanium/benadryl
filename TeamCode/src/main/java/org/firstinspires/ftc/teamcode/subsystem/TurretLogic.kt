@@ -182,12 +182,13 @@ class TurretEstimator {
  * - [TurretFeedbackFault.STUCK_AT_RAIL]: voltage within [Params.railMarginV] of 0 V or of
  *   [Params.maxVoltage] while the command predicts a voltage well away from that end (a healthy
  *   reading near a servo end legitimately sits close to a rail).
- * - [TurretFeedbackFault.FROZEN] (only before the reading has ever tracked): the command moved
+ * - [TurretFeedbackFault.FROZEN] (only before the reading has ever agreed): the command moved
  *   more than [Params.frozenMoveDeg] while the voltage stayed within [Params.frozenEpsV].
  * - [TurretFeedbackFault.IMPLAUSIBLE]: the turret is settled, but the reading has never agreed
  *   with the command within [Params.toleranceDeg] (wrong zero, wrong wire, wrong scale, wrong
- *   inversion); or it tracked once but then [Params.maxJams] jams in a row never got back within
- *   tolerance (a steady offset, not a real obstruction). Better to feed open loop than to block
+ *   inversion); or it agreed once but now reads the command's mirror image (the `mirrored`
+ *   argument of [update]: wrong inversion, or the wire on the mirrored servo); or [Params.maxJams]
+ *   jams in a row never got back within tolerance (a steady offset, not a real obstruction). Better to feed open loop than to block
  *   shooting forever: [Params.toleranceDeg] is also the Turret's aim-ready tolerance, so no
  *   offset can leave the turret never ready and never rejected. [hint] names the likely cause.
  *
@@ -196,13 +197,14 @@ class TurretEstimator {
  * moving command (a swing, or AIM while the robot turns) is never judged, so a servo that lags
  * the command is not a jam.
  *
- * Tracked: the reading agreed with settled commands at least [Params.trackMinDeg] apart. One
- * agreement is not enough: with the wrong analog inversion (or the feedback wire on the mirrored
- * servo) the reading is the command's mirror image and agrees at exactly one angle, usually
- * center. Disagreement anywhere before tracking is IMPLAUSIBLE.
+ * Tracked: the reading agreed with settled commands at least [Params.trackMinDeg] apart. Only a
+ * confidence flag: with the wrong analog inversion (or the feedback wire on the mirrored servo)
+ * the reading is the command's mirror image and agrees at exactly one angle, usually center, so
+ * the mirror check, not tracking, separates that from an obstruction.
  *
- * Jam: once the reading HAS tracked the command, a settled turret that reads more than
- * [Params.toleranceDeg] away for [Params.jamMs] is blocked. [jammed] then holds for
+ * Jam: once the reading has agreed with a settled command at least once, a settled turret that
+ * reads more than [Params.toleranceDeg] away (and not the mirror image) for [Params.jamMs] is
+ * blocked. Disagreement before any agreement is IMPLAUSIBLE. [jammed] then holds for
  * [Params.jamHoldMs] so the Turret stops pushing (it holds the measured angle), then clears and the
  * Turret retries; a turret still blocked jams again, up to [Params.maxJams].
  */
@@ -295,9 +297,18 @@ class TurretFeedbackMonitor {
 
     /**
      * One loop. [volts] raw reading, [expectedVolts] what the command predicts, [measuredDeg] the
-     * reading in turret degrees, [commandDeg] the command, [estimateDeg] the open-loop estimate.
+     * reading in turret degrees, [commandDeg] the command, [estimateDeg] the open-loop estimate,
+     * [mirrored] the reading is the command's mirror image ([looksMirrored]).
      */
-    fun update(nowSec: Double, volts: Double, expectedVolts: Double, measuredDeg: Double, commandDeg: Double, estimateDeg: Double) {
+    fun update(
+        nowSec: Double,
+        volts: Double,
+        expectedVolts: Double,
+        measuredDeg: Double,
+        commandDeg: Double,
+        estimateDeg: Double,
+        mirrored: Boolean = false,
+    ) {
         if (rejected) return
         val p = params
 
@@ -338,8 +349,9 @@ class TurretFeedbackMonitor {
             return
         }
 
-        if (!tracked) {
-            // After tracking, a reading that stops changing is a blocked turret: the jam path below.
+        if (agreedAtDeg.isNaN()) {
+            // Once the reading has agreed with a settled command it is alive: a reading that then
+            // stops changing is a blocked turret, the jam path below.
             if (anchorVolts.isNaN() || abs(volts - anchorVolts) > p.frozenEpsV) {
                 anchor(nowSec, volts, commandDeg)
             } else if (abs(commandDeg - anchorCommandDeg) > p.frozenMoveDeg && held(nowSec, anchorSec, p.frozenMs)) {
@@ -368,14 +380,19 @@ class TurretFeedbackMonitor {
             jamSinceSec = Double.NaN
             return
         }
-        if (!tracked) {
+        if (agreedAtDeg.isNaN() || mirrored) {
+            // Never agreed: wrong zero, wire, scale or inversion. Agreed once but now the mirror
+            // image of the command: wrong inversion or the mirrored servo's wire (agrees at center only).
+            jamSinceSec = Double.NaN
             if (mismatchSinceSec.isNaN()) mismatchSinceSec = nowSec
             if (held(nowSec, mismatchSinceSec, p.mismatchMs)) {
-                hint = TurretFeedbackHint.MISMATCH
+                hint = if (mirrored) TurretFeedbackHint.MIRRORED else TurretFeedbackHint.MISMATCH
                 reject(TurretFeedbackFault.IMPLAUSIBLE)
             }
             return
         }
+        // Agreed at least once and not mirrored: a real obstruction. Hold, block the feed, retry.
+        mismatchSinceSec = Double.NaN
         if (jamSinceSec.isNaN()) jamSinceSec = nowSec
         if (held(nowSec, jamSinceSec, p.jamMs)) {
             jamCount++
