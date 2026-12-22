@@ -3,6 +3,7 @@ package org.firstinspires.ftc.teamcode.auto
 import com.bylazar.configurables.annotations.Configurable
 import org.firstinspires.ftc.teamcode.auto.builder.StepTimes
 import org.firstinspires.ftc.teamcode.core.Tunables
+import org.firstinspires.ftc.teamcode.field.HiveTracker
 
 /**
  * Every auto pose, authored for RED in the Pedro frame (inches, headings in DEGREES, 0 = +x toward
@@ -164,8 +165,16 @@ object AutoTiming {
     @JvmField var tipSettleSec = 1.8
     /** Auto HiveTracker: a counted TIP waits for a watching vision at most this long past countFlipDelaySec (s). */
     @JvmField var visionLookMaxBlockSec = 3.0
-    /** ConfirmTip may wait past tipConfirmSec, up to this, while vision is watching our HIVE (s). */
-    @JvmField var tipConfirmVisionMaxSec = 2.5
+    /** Slack on top of tipSettleSec + the tracker's vote window in [tipConfirmVisionMaxSec] (s). */
+    @JvmField var tipConfirmVisionMarginSec = 0.3
+
+    /**
+     * ConfirmTip may wait past tipConfirmSec, up to this, while vision is watching our HIVE (s).
+     * Derived, so it always outlasts a denial: votes count only after [tipSettleSec] and are
+     * gathered over the tracker's vote window.
+     */
+    fun tipConfirmVisionMaxSec(config: HiveTracker.Config): Double =
+        config.tipSettleSec + config.voteWindowSec + maxOf(0.1, tipConfirmVisionMarginSec)
 
     // Path following
     @JvmField var travelMaxPower = 1.0
@@ -214,6 +223,6 @@ object AutoTiming {
         Tunables.register("autoTiming.dryFeedSec", ::dryFeedSec)
         Tunables.register("autoTiming.tipSettleSec", ::tipSettleSec)
         Tunables.register("autoTiming.visionLookMaxBlockSec", ::visionLookMaxBlockSec)
-        Tunables.register("autoTiming.tipConfirmVisionMaxSec", ::tipConfirmVisionMaxSec)
+        Tunables.register("autoTiming.tipConfirmVisionMarginSec", ::tipConfirmVisionMarginSec)
     }
 }

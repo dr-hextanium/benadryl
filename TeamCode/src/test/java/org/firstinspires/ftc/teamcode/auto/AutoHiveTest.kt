@@ -104,12 +104,37 @@ class AutoHiveTest {
             confirm.execute()
         }
         assertFalse(confirm.isFinished) // past tipConfirmSec, but vision is still watching
-        while (clock.now < AutoTiming.tipConfirmVisionMaxSec + 0.1) {
+        while (clock.now < AutoTiming.tipConfirmVisionMaxSec(t.config) + 0.1) {
             clock.advance(0.05)
             t.onVisionLook(clock.now)
             confirm.execute()
         }
         assertTrue(confirm.isFinished)
+    }
+
+    @Test
+    fun confirmTipOutlastsTheSettleTimeAndAVoteWindow() {
+        val config = autoHiveTracker(Alliance.RED).config
+        // A denial needs votes stamped after tipSettleSec, gathered over a vote window.
+        assertTrue(AutoTiming.tipConfirmVisionMaxSec(config) >= config.tipSettleSec + config.voteWindowSec + 0.1)
+        val saved = AutoTiming.tipSettleSec
+        try {
+            AutoTiming.tipSettleSec = 3.0 // derived, not hardcoded: a slower settle waits longer
+            val slow = autoHiveTracker(Alliance.RED)
+            assertTrue(AutoTiming.tipConfirmVisionMaxSec(slow.config) >= 3.0 + slow.config.voteWindowSec + 0.1)
+            repeat(AutoTiming.firstTipShots) { slow.onShotLanded(0.0) }
+            val clock = FakeTimeSource()
+            val confirm = ConfirmTip(slow, clock, {}, "Tip")
+            confirm.initialize()
+            while (clock.now < 3.0 + slow.config.voteWindowSec) {
+                clock.advance(0.05)
+                slow.onVisionLook(clock.now)
+                confirm.execute()
+            }
+            assertFalse("gave up before a denial could form", confirm.isFinished)
+        } finally {
+            AutoTiming.tipSettleSec = saved
+        }
     }
 
     private class StillFollower : PathFollower {

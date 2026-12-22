@@ -66,7 +66,8 @@ Failsafes:
   clears and the next shooting step fires at the same CELL. Only sightings stamped after the
   settle time count toward that, so a slow TIP is not denied. With no look at all, the count flips
   after `autoTiming.countFlipDelaySec` as before. ConfirmTip waits up to
-  `autoTiming.tipConfirmVisionMaxSec` (2.5 s) while vision watches a TIP in progress.
+  `tipSettleSec` + the tracker's vote window (0.75 s) + `autoTiming.tipConfirmVisionMarginSec`
+  (0.3 s), 2.85 s by default, while vision watches a TIP in progress, so a denial can still form.
 - Teleop order is unchanged: manual > vision > counting (counting never flips in teleop).
 
 ## Relocalization (MegaTag1)

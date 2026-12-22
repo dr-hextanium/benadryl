@@ -301,8 +301,8 @@ class ShootPhase(
 
 /**
  * After shooting, wait up to [StepTimes.tipConfirmSec] for the tracker to flip (a confirmed TIP).
- * While vision is watching our HIVE the wait runs on to [AutoTiming.tipConfirmVisionMaxSec] (a
- * TIP takes about 1.5 s). Ends early when vision says the CELL is still up (a denied TIP: the next
+ * While vision is watching our HIVE the wait runs on to [AutoTiming.tipConfirmVisionMaxSec]
+ * (tipSettleSec + the vote window + a margin, so a denial can still form; a TIP takes about 1.5 s). Ends early when vision says the CELL is still up (a denied TIP: the next
  * shooting step re-targets it).
  */
 class ConfirmTip(
@@ -339,7 +339,7 @@ class ConfirmTip(
                 log("$label: TIP not seen, vision says ${tracker.upRole} still up: re-target")
             }
             waited >= StepTimes.tipConfirmSec &&
-                (!tracker.isVisionLooking(now) || waited >= AutoTiming.tipConfirmVisionMaxSec) -> {
+                (!tracker.isVisionLooking(now) || waited >= AutoTiming.tipConfirmVisionMaxSec(tracker.config)) -> {
                 waiting = false
                 log("$label: TIP not confirmed")
             }
