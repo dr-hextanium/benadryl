@@ -186,8 +186,8 @@ class TurretEstimator {
  *   more than [Params.frozenMoveDeg] while the voltage stayed within [Params.frozenEpsV].
  * - [TurretFeedbackFault.IMPLAUSIBLE]: the turret is settled, but the reading has never agreed
  *   with the command within [Params.toleranceDeg] (wrong zero, wrong wire, wrong scale, wrong
- *   inversion); or it agreed once but now reads the command's mirror image (the `mirrored`
- *   argument of [update]: wrong inversion, or the wire on the mirrored servo); or [Params.maxJams]
+ *   inversion); or it agreed once, not yet tracked, and now reads the command's mirror image (the
+ *   `mirrored` argument of [update]: wrong inversion, or the wire on the mirrored servo); or [Params.maxJams]
  *   jams in a row never got back within tolerance (a steady offset, not a real obstruction). Better to feed open loop than to block
  *   shooting forever: [Params.toleranceDeg] is also the Turret's aim-ready tolerance, so no
  *   offset can leave the turret never ready and never rejected. [hint] names the likely cause.
@@ -380,9 +380,11 @@ class TurretFeedbackMonitor {
             jamSinceSec = Double.NaN
             return
         }
-        if (agreedAtDeg.isNaN() || mirrored) {
+        if (agreedAtDeg.isNaN() || (mirrored && !tracked)) {
             // Never agreed: wrong zero, wire, scale or inversion. Agreed once but now the mirror
-            // image of the command: wrong inversion or the mirrored servo's wire (agrees at center only).
+            // image of the command: wrong inversion or the mirrored servo's wire (agrees at center
+            // only). Once tracked at two angles the wire is proven, so a mirror-looking reading is a
+            // turret blocked at the mirror angle: a jam.
             jamSinceSec = Double.NaN
             if (mismatchSinceSec.isNaN()) mismatchSinceSec = nowSec
             if (held(nowSec, mismatchSinceSec, p.mismatchMs)) {

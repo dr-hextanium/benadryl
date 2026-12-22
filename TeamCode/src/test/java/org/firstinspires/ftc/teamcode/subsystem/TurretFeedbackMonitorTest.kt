@@ -216,6 +216,15 @@ class TurretFeedbackMonitorTest {
         assertFalse(m.fault == TurretFeedbackFault.FROZEN)
     }
 
+    @Test fun blockedAtTheMirrorAngleAfterTrackingIsStillAJam() {
+        // Tracked at two angles, so the wire is not mirrored; blocked at +40 while commanded to -40
+        // only looks mirrored by coincidence.
+        track()
+        run(1.0, -40.0, 40.0)
+        assertTrue(m.jammed)
+        assertFalse(m.rejected)
+    }
+
     @Test fun resetClearsRejection() {
         m.markNoDevice()
         m.reset()
