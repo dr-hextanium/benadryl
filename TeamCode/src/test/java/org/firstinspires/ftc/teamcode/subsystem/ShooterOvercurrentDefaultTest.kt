@@ -14,16 +14,14 @@ import org.junit.Test
 class ShooterOvercurrentDefaultTest {
     private class Sim {
         val dead = DeadSensorDetector()
+        val deadParams = DeadSensorDetector.Params().also { ShooterConfig.deadSensorParams(it) }
         val guard = ShooterGuard()
         val jam = ShooterGuard.JamParams().also { ShooterConfig.jamParams(it) }
         var power = 0.8
         var openLoop = false
 
         fun step(t: Double, amps: Double, sampleCurrent: Boolean): ShooterFault {
-            dead.update(
-                t, power, 0.0, ShooterConfig.deadSensorMinPower, ShooterConfig.deadSensorMaxRpm,
-                ShooterConfig.deadSensorMs / 1000.0,
-            )
+            dead.update(t, power, 0.0, if (sampleCurrent) amps else Double.NaN, deadParams)
             openLoop = dead.isDead
             if (openLoop) power = ShooterConfig.degradedFarPower
             val fault = guard.update(

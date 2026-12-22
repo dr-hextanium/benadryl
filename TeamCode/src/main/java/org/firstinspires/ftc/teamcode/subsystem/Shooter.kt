@@ -81,8 +81,9 @@ object ShooterConfig {
      * Jam (JAM): commanded at least [stallMinPower], raw encoder below [stallRpm] (or no reading),
      * and a per-motor current sample at least [jamStallFraction] x commanded power x
      * [stallCurrentAmps], held for [jamMs]. Relative to power so the NEAR preset (0.68 x 9.2 A =
-     * 6.3 A jammed) trips too. A jammed wheel reads 0 rpm like a dead encoder and lands in open
-     * loop; this still runs there, and a dead encoder at free-spin current (1-2 A) stays DEGRADED.
+     * 6.3 A jammed) trips too. A jammed wheel reads 0 rpm like a dead encoder, but its current keeps
+     * it out of the dead-sensor fallback; the test also runs in open loop, and a dead encoder at
+     * free-spin current (1-2 A) stays DEGRADED.
      * Spin-up surges are covered by [jamBlankingMs] plus [jamMs]. 0 in any of the three disables it.
      */
     @JvmField var jamStallFraction = 0.6
@@ -122,6 +123,13 @@ object ShooterConfig {
     @JvmField var deadSensorMinPower = 0.3
     @JvmField var deadSensorMaxRpm = 30.0
     @JvmField var deadSensorMs = 500.0
+    /**
+     * Back to closed loop from a dead-sensor verdict: raw speed at least [sensorRecoverFraction] of
+     * the feedforward speed for the applied power, (power - kS) / kV, for [sensorRecoverLoops]
+     * loops in a row (a jam that read as a dead encoder, then cleared). 0 in either disables it.
+     */
+    @JvmField var sensorRecoverFraction = 0.5
+    @JvmField var sensorRecoverLoops = 25
     /** Fixed open-loop shot power per preset while DEGRADED (dead sensor or gamepad2 manual). */
     @JvmField var degradedNearPower = 0.68
     @JvmField var degradedFarPower = 0.88
@@ -190,6 +198,8 @@ object ShooterConfig {
         Tunables.register("shooter.deadSensorMinPower", ::deadSensorMinPower)
         Tunables.register("shooter.deadSensorMaxRpm", ::deadSensorMaxRpm)
         Tunables.register("shooter.deadSensorMs", ::deadSensorMs)
+        Tunables.register("shooter.sensorRecoverFraction", ::sensorRecoverFraction)
+        Tunables.register("shooter.sensorRecoverLoops", ::sensorRecoverLoops)
         Tunables.register("shooter.degradedNearPower", ::degradedNearPower)
         Tunables.register("shooter.degradedFarPower", ::degradedFarPower)
         Tunables.register("shooter.leftReversed", ::leftReversed)
@@ -210,6 +220,22 @@ object ShooterConfig {
         into.minPower = stallMinPower
         into.cooldownSec = jamCooldownMs / 1000.0
         into.maxRetries = jamMaxRetries
+    }
+
+    /** Copies the dead-sensor settings into [into] (no allocation; called every loop). */
+    fun deadSensorParams(into: DeadSensorDetector.Params) {
+        into.minPower = deadSensorMinPower
+        into.maxRpm = deadSensorMaxRpm
+        into.deadSec = deadSensorMs / 1000.0
+        // Same current line as the jam test; jam test off = no gate.
+        val jamOn = jamStallFraction > 0.0 && stallCurrentAmps > 0.0 && jamMs > 0.0
+        into.loadedFraction = if (jamOn) jamStallFraction else 0.0
+        into.stallAmps = stallCurrentAmps
+        into.loadedMinAmps = jamMinAmps
+        into.kS = kS
+        into.kV = kV
+        into.recoverFraction = sensorRecoverFraction
+        into.recoverLoops = sensorRecoverLoops
     }
 
     /** Placeholder-aware table from the lut slots. Allocates: call at init or on a tuner apply. */
@@ -238,8 +264,10 @@ enum class ShotPreset { NEAR, FAR }
  * - Either motor missing: runs on the other one; both missing: [Health.ABSENT], does nothing.
  * - Dead speed sensor ([Health.DEGRADED], FALLBACK_ENGAGED once): velocity NaN or glitching for
  *   [ShooterConfig.sensorDeadLoops] loops, or frozen near zero while powered ([DeadSensorDetector],
- *   an unplugged encoder). Open loop at a fixed power per preset ([OpenLoopPower]); readiness
- *   becomes time based. Latched until [reset].
+ *   an unplugged encoder, never while the current says the wheel is loaded). Open loop at a fixed
+ *   power per preset ([OpenLoopPower]); readiness becomes time based. Back to closed loop once the
+ *   encoder reads a plausible speed for the applied power for [ShooterConfig.sensorRecoverLoops]
+ *   loops (a cleared jam); a dead encoder stays open loop until [reset].
  * - Overspeed, jam, overcurrent hard cap, stall or reversed rotation ([ShooterGuard]): power 0,
  *   [Health.FAULT], SHOOTER_FAULT once, until the shot request is released (idle does not hold
  *   it), the whole target drops to zero, [clearFault], for a STALL [ShooterConfig.stallClearMs],
@@ -275,6 +303,7 @@ class Shooter(
     private val fallbackSignal = FallbackSignal()
     private val faultSignal = FaultSignal { Feedback.signal(FeedbackEvent.SHOOTER_FAULT) }
     private val jamParams = ShooterGuard.JamParams()
+    private val deadParams = DeadSensorDetector.Params()
     private var shotTable: ShotTable = ShooterConfig.buildShotTable()
 
     // Requests
@@ -375,7 +404,8 @@ class Shooter(
 
     /**
      * Drop a latched fault without dropping the spin request (gamepad2 "retry") and refill the
-     * jam retries. A dead speed sensor is a mode, not a fault: it stays open loop until [reset].
+     * jam retries. A dead speed sensor is a mode, not a fault: it leaves open loop only when the
+     * encoder reads plausibly again (see [DeadSensorDetector]) or on [reset].
      */
     fun clearFault() = guard.clear()
 
@@ -485,10 +515,8 @@ class Shooter(
 
         // Last loop's applied power vs this loop's raw speed; runs before the guard so a dead
         // encoder falls back to open loop before the stall check would cut power.
-        deadSensor.update(
-            now, power, rawRpm,
-            ShooterConfig.deadSensorMinPower, ShooterConfig.deadSensorMaxRpm, ShooterConfig.deadSensorMs / 1000.0,
-        )
+        ShooterConfig.deadSensorParams(deadParams)
+        deadSensor.update(now, power, rawRpm, ampsSample, deadParams)
         val sensorDead = sanity.deadStreak >= ShooterConfig.sensorDeadLoops || deadSensor.isDead
         openLoop = forceManual || sensorDead
         fallbackSignal.update(openLoop)

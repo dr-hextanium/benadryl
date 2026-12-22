@@ -15,6 +15,7 @@ import org.junit.Test
 class ShooterJamTest {
     private class Sim(val presetPower: Double, val closedLoopPower: Double = 1.0, val forceManual: Boolean = false) {
         val dead = DeadSensorDetector()
+        val deadParams = DeadSensorDetector.Params()
         val guard = ShooterGuard()
         val jam = ShooterGuard.JamParams()
         val signal = FaultSignal { signals++ }
@@ -29,10 +30,8 @@ class ShooterJamTest {
             t = i * 0.01
             val sample = i % 5 == 0
             i++
-            dead.update(
-                t, power, rawRpm, ShooterConfig.deadSensorMinPower, ShooterConfig.deadSensorMaxRpm,
-                ShooterConfig.deadSensorMs / 1000.0,
-            )
+            ShooterConfig.deadSensorParams(deadParams)
+            dead.update(t, power, rawRpm, if (sample) amps else Double.NaN, deadParams)
             openLoop = forceManual || dead.isDead
             power = if (!shot) 0.0 else if (openLoop) presetPower else closedLoopPower
             ShooterConfig.jamParams(jam)
@@ -76,11 +75,55 @@ class ShooterJamTest {
         assertEquals(1, sim.signals)
     }
 
-    @Test fun jamAtNearPresetTripsAfterOpenLoopFallback() {
-        // Closed loop saturates at 1.0, the dead-sensor detector drops to open loop at 0.68.
+    @Test fun jamInClosedLoopTripsWithoutDroppingToOpenLoop() {
+        // Closed loop saturates at 1.0; the stall current keeps the dead-sensor verdict off.
         val sim = Sim(presetPower = 0.68, closedLoopPower = 1.0)
         assertEquals(ShooterFault.JAM, sim.runJammed(1.2))
+        assertFalse("a jam is not a dead encoder", sim.openLoop)
+    }
+
+    @Test fun jamCutThenClearedIsClosedLoopAgain() {
+        val sim = Sim(presetPower = 0.68, closedLoopPower = 0.68)
+        assertEquals(ShooterFault.JAM, sim.runJammed(1.5))
+        assertFalse(sim.openLoop)
+        // Jam removed, retry after the cooldown: the wheel spins and the encoder reads it.
+        var f = ShooterFault.JAM
+        while (sim.t < 6.0) f = sim.step(if (sim.power > 0.0) 2600.0 else 0.0, 1.5)
+        assertEquals(ShooterFault.NONE, f)
+        assertFalse(sim.openLoop)
+        assertEquals(0.68, sim.power, 0.0)
+    }
+
+    @Test fun jamThatLatchedTheDeadSensorReturnsToClosedLoopAfterClearing() {
+        // Current reads shed at first: the jam reads as a dead encoder and drops to open loop.
+        val sim = Sim(presetPower = 0.68, closedLoopPower = 1.0)
+        while (sim.t < 0.7) sim.step(0.0, Double.NaN)
         assertTrue(sim.openLoop)
+        // Current comes back, the jam test cuts power.
+        assertEquals(ShooterFault.JAM, sim.runJammed(2.0))
+        // Jam cleared by hand (gamepad2): open loop power again, the wheel spins up and reads.
+        sim.guard.clear()
+        var rpm = 0.0
+        var f = ShooterFault.NONE
+        var promotedAt = Double.NaN
+        while (sim.t < 5.0) {
+            if (sim.power > 0.0) rpm = minOf(rpm + 40.0, 2600.0)
+            f = sim.step(rpm, 1.5)
+            if (!sim.openLoop && promotedAt.isNaN()) promotedAt = sim.t
+        }
+        assertEquals(ShooterFault.NONE, f)
+        assertFalse("closed loop again", sim.openLoop)
+        assertEquals(1.0, sim.power, 0.0)
+        assertTrue("needs N plausible loops", promotedAt > 2.0 + ShooterConfig.sensorRecoverLoops * 0.01)
+    }
+
+    @Test fun deadEncoderStaysOpenLoopThroughFaultsAndRetries() {
+        val sim = Sim(presetPower = 0.88, closedLoopPower = 1.0)
+        var f = ShooterFault.NONE
+        while (sim.t < 10.0) f = sim.step(0.0, 1.8)
+        assertEquals(ShooterFault.NONE, f)
+        assertTrue(sim.openLoop)
+        assertEquals(0.88, sim.power, 0.0)
     }
 
     @Test fun jamAtNearPresetTripsWhenAlreadyOpenLoop() {
@@ -127,7 +170,8 @@ class ShooterJamTest {
                     f = sim.step(0.0, amps)
                     assertFalse("preset $preset manual $manual t ${sim.t}", f == ShooterFault.JAM)
                 }
-                assertEquals(ShooterFault.NONE, f)
+                assertEquals("preset $preset manual $manual", ShooterFault.NONE, f)
+                assertTrue("dead encoder falls back before the stall test", sim.openLoop)
             }
         }
     }

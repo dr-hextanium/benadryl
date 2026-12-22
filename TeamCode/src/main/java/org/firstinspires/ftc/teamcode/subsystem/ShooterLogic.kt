@@ -408,32 +408,95 @@ class VelocitySanity {
 }
 
 /**
- * Encoder unplugged or broken: commanded at least [minPower] (last loop's applied power) while
- * the raw speed stays within [maxRpm] of zero (or NaN) for [deadSec]. Latches until [reset]. Keep
+ * Encoder unplugged or broken: commanded at least [Params.minPower] (last loop's applied power)
+ * while the raw speed stays within [Params.maxRpm] of zero (or NaN) for [Params.deadSec]. Keep
  * `deadSec` shorter than the stall time so the shooter falls back to open loop instead of cutting
- * power on a STALL. A jammed wheel (0 rpm while powered) reads the same and also lands here; the
- * guard's power-relative jam test ([ShooterGuard.JamParams]) tells them apart by current and cuts it.
+ * power on a STALL.
+ *
+ * A jammed wheel reads 0 rpm too, but draws high current. The verdict waits while the latest
+ * current sample (no older than `deadSec`) is at or above the jam current line, so a jam is cut
+ * by the guard's jam test ([ShooterGuard.JamParams]) and never classed as a dead sensor. Only the
+ * verdict waits, not the frozen timer: a dead encoder in its spin-up surge still falls back as
+ * soon as the surge current drops, before the closed-loop stall test fires. No current sample at
+ * all (reads off or shed) keeps the rpm-only test.
+ *
+ * Re-promotion: once dead, a raw speed above [Params.maxRpm] and at least [Params.recoverFraction]
+ * of the feedforward speed for the applied power, `(power - kS) / kV`, for [Params.recoverLoops]
+ * consecutive loops clears the verdict (the wheel was jammed, not the encoder dead). A dead
+ * encoder never reads that, so it stays open loop until [reset].
  */
 class DeadSensorDetector {
+    class Params {
+        var minPower = 0.0
+        var maxRpm = 0.0
+        var deadSec = 0.0
+        /** Jam current line: `max(loadedMinAmps, loadedFraction x power x stallAmps)`. Any <= 0 turns the gate off. */
+        var loadedFraction = 0.0
+        var stallAmps = 0.0
+        var loadedMinAmps = 0.0
+        var kS = 0.0
+        var kV = 0.0
+        /** 0 or less (or [recoverLoops] 0 or less, or kV 0 or less) turns re-promotion off. */
+        var recoverFraction = 0.0
+        var recoverLoops = 0
+    }
+
     var isDead: Boolean = false
         private set
     private var frozenSinceSec = Double.NaN
+    private var lastAmps = Double.NaN
+    private var lastAmpsSec = Double.NaN
+    private var liveLoops = 0
+    private val legacy = Params()
 
+    /** Rpm-only test, no current gate and no re-promotion. */
     fun update(nowSec: Double, power: Double, rawRpm: Double, minPower: Double, maxRpm: Double, deadSec: Double): Boolean {
-        if (isDead) return true
-        val frozen = deadSec > 0.0 && power >= minPower && (!rawRpm.isFinite() || abs(rawRpm) <= maxRpm)
+        legacy.minPower = minPower
+        legacy.maxRpm = maxRpm
+        legacy.deadSec = deadSec
+        return update(nowSec, power, rawRpm, Double.NaN, legacy)
+    }
+
+    /** [ampsSample]: the per-motor current sample this loop, NaN when none was taken. */
+    fun update(nowSec: Double, power: Double, rawRpm: Double, ampsSample: Double, p: Params): Boolean {
+        if (ampsSample.isFinite()) {
+            lastAmps = ampsSample
+            lastAmpsSec = nowSec
+        }
+        if (isDead) {
+            val live = p.recoverLoops > 0 && p.recoverFraction > 0.0 && p.kV > 0.0 && power >= p.minPower &&
+                rawRpm.isFinite() && rawRpm > p.maxRpm && rawRpm >= p.recoverFraction * (power - p.kS) / p.kV
+            liveLoops = if (live) liveLoops + 1 else 0
+            if (live && liveLoops >= p.recoverLoops) {
+                isDead = false
+                frozenSinceSec = Double.NaN
+                liveLoops = 0
+            }
+            return isDead
+        }
+        val frozen = p.deadSec > 0.0 && power >= p.minPower && (!rawRpm.isFinite() || abs(rawRpm) <= p.maxRpm)
         if (!frozen) {
             frozenSinceSec = Double.NaN
             return false
         }
         if (frozenSinceSec.isNaN()) frozenSinceSec = nowSec
-        isDead = nowSec - frozenSinceSec >= deadSec
+        if (nowSec - frozenSinceSec < p.deadSec) return false
+        val gateOn = p.loadedFraction > 0.0 && p.stallAmps > 0.0
+        val fresh = lastAmpsSec.isFinite() && nowSec - lastAmpsSec <= p.deadSec
+        val loaded = gateOn && fresh && lastAmps >= max(p.loadedMinAmps, p.loadedFraction * power * p.stallAmps)
+        if (!loaded) {
+            isDead = true
+            liveLoops = 0
+        }
         return isDead
     }
 
     fun reset() {
         isDead = false
         frozenSinceSec = Double.NaN
+        lastAmps = Double.NaN
+        lastAmpsSec = Double.NaN
+        liveLoops = 0
     }
 }
 

@@ -64,6 +64,56 @@ class ShooterReviewFixesTest {
         assertFalse(dead(low, 2.0, 0.1, 0.0))
     }
 
+    private val params = DeadSensorDetector.Params().apply {
+        minPower = 0.3
+        maxRpm = 30.0
+        deadSec = 0.5
+        loadedFraction = 0.6
+        stallAmps = 9.2
+        loadedMinAmps = 2.5
+        kS = 0.03
+        kV = 1.0 / 4000.0
+        recoverFraction = 0.5
+        recoverLoops = 3
+    }
+
+    @Test fun highCurrentHoldsTheVerdictLowCurrentGivesIt() {
+        val d = DeadSensorDetector()
+        d.update(0.0, 0.68, 0.0, 6.3, params)
+        assertFalse("jam current: not a dead encoder", d.update(0.5, 0.68, 0.0, Double.NaN, params))
+        assertFalse(d.update(0.8, 0.68, 0.0, 6.3, params))
+        assertTrue("current back to free spin", d.update(0.9, 0.68, 0.0, 1.5, params))
+    }
+
+    @Test fun staleHighCurrentSampleDoesNotHoldTheVerdict() {
+        val d = DeadSensorDetector()
+        d.update(0.0, 0.68, 0.0, 6.3, params)
+        assertFalse(d.update(0.5, 0.68, 0.0, Double.NaN, params))
+        assertTrue("sample older than deadSec", d.update(0.51, 0.68, 0.0, Double.NaN, params))
+    }
+
+    @Test fun plausibleSpeedForNLoopsRePromotes() {
+        val d = DeadSensorDetector()
+        d.update(0.0, 0.68, 0.0, Double.NaN, params)
+        assertTrue(d.update(0.5, 0.68, 0.0, Double.NaN, params))
+        // 0.68 power expects (0.68 - 0.03) x 4000 = 2600 rpm; half of that is plausible.
+        assertTrue(d.update(0.51, 0.68, 1400.0, Double.NaN, params))
+        assertTrue(d.update(0.52, 0.68, 1400.0, Double.NaN, params))
+        assertTrue("a slow loop restarts the count", d.update(0.53, 0.68, 1000.0, Double.NaN, params))
+        assertTrue(d.update(0.54, 0.68, 1400.0, Double.NaN, params))
+        assertTrue(d.update(0.55, 0.68, 1400.0, Double.NaN, params))
+        assertFalse(d.update(0.56, 0.68, 1400.0, Double.NaN, params))
+    }
+
+    @Test fun deadEncoderOrUnpoweredWheelNeverRePromotes() {
+        val d = DeadSensorDetector()
+        d.update(0.0, 0.68, 0.0, Double.NaN, params)
+        d.update(0.5, 0.68, 0.0, Double.NaN, params)
+        for (i in 1..100) assertTrue(d.update(0.5 + i * 0.01, 0.68, 5.0, 1.5, params))
+        for (i in 1..100) assertTrue(d.update(2.0 + i * 0.01, 0.0, 3000.0, Double.NaN, params))
+        for (i in 1..100) assertTrue("backwards", d.update(4.0 + i * 0.01, 0.68, -2600.0, Double.NaN, params))
+    }
+
     @Test fun nanReadingCountsAsFrozen() {
         val d = DeadSensorDetector()
         dead(d, 0.0, 0.8, Double.NaN)

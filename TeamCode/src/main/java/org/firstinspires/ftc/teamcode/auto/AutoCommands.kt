@@ -138,8 +138,8 @@ class RunOnce(vararg requirements: Subsystem, private val action: () -> Unit) : 
  *
  * Done when the [ArrivalGate] passes on measured pose and velocity, or as soon as [doneWhen]
  * holds for the current pose (Leave: off the wall; Park: in the LOADING ZONE), including before
- * moving at all. Aborts, stopping the drive, when the pose is untrusted at start, no safe route
- * exists (G402, HIVE, FLOWERS), or the robot is stuck ([ProgressWatch]). The step deadline lives
+ * moving at all. Aborts, stopping the drive, when the pose is untrusted at start or on any loop
+ * while driving, no safe route exists (G402, HIVE, FLOWERS), or the robot is stuck ([ProgressWatch]). The step deadline lives
  * in the enclosing [TimedStep].
  */
 class DriveTo(
@@ -209,6 +209,11 @@ class DriveTo(
         val y = follower.y
         val h = follower.headingRad
         val valid = follower.poseValid
+        if (!valid) {
+            // The drive has already stopped Pedro; never resume this path on a pose that went bad.
+            abortReason = "$label: pose lost"
+            return
+        }
         if (valid && doneWhen?.invoke(x, y, h) == true) {
             done = true
             return

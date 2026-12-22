@@ -128,6 +128,25 @@ class AutoStepTimingTest {
     }
 
     @Test
+    fun poseLostMidDriveAbortsAndStopsOnTheFirstBadLoop() {
+        val clock = FakeTimeSource()
+        val follower = FakeFollower(40.0, 32.0, PI / 2)
+        val drive = DriveTo("go", follower, AutoPlanner(Alliance.RED), { FieldPose(30.0, 40.0, PI / 2) }, { 1.0 }, clock)
+        drive.initialize()
+        assertNotNull(follower.followed)
+        clock.advance(0.02)
+        drive.execute()
+        assertFalse(drive.isFinished())
+        follower.valid = false
+        clock.advance(0.02)
+        drive.execute()
+        assertTrue(drive.isFinished())
+        assertTrue("pose lost" in drive.abortReason!!)
+        drive.end(false)
+        assertEquals(1, follower.stops)
+    }
+
+    @Test
     fun movingRobotIsNotStuckAndArrivesOnMeasuredState() {
         val clock = FakeTimeSource()
         val follower = FakeFollower(40.0, 32.0, PI / 2)

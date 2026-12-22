@@ -31,10 +31,18 @@ class DirectMecanum(
     /** Last powers written, FL, BL, FR, BR. */
     val powers = DoubleArray(4)
 
-    /** Take over the wheels: Pedro's directions, brake, invalidate caches so the first write lands. */
+    /** Zero-power mode each motor had at [engage] (Pedro's cached mode), restored by [release]. */
+    private val found = arrayOfNulls<DcMotor.ZeroPowerBehavior>(4)
+
+    /**
+     * Take over the wheels: Pedro's directions, brake, invalidate caches so the first write lands.
+     * Remembers the zero-power mode it found, so [release] can hand Pedro back the mode its own
+     * motor cache believes is set (Pedro never rewrites a mode it thinks is current).
+     */
     fun engage() {
         for (i in motors.indices) {
             val m = motors[i] ?: continue
+            if (found[i] == null) found[i] = m.motor.zeroPowerBehavior
             m.invalidate()
             m.direction = directions[i]
             m.zeroPowerBehavior = DcMotor.ZeroPowerBehavior.BRAKE
@@ -57,6 +65,17 @@ class DirectMecanum(
             val m = motors[i] ?: continue
             m.invalidate()
             m.power = 0.0
+        }
+    }
+
+    /** Hand back to Pedro: all wheels to 0 ([stop]) and the zero-power mode [engage] found. */
+    fun release() {
+        stop()
+        for (i in motors.indices) {
+            val m = motors[i] ?: continue
+            val z = found[i] ?: continue
+            found[i] = null
+            if (z != DcMotor.ZeroPowerBehavior.UNKNOWN) m.zeroPowerBehavior = z
         }
     }
 

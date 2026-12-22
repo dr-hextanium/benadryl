@@ -81,6 +81,10 @@ class PoseWatchdog {
     val poseValid: Boolean get() = positionValid && headingValid
     var rejections: Int = 0
         private set
+
+    /** The last [update] saw a position or heading teleport (not a non-finite reading, not an excused jump). */
+    var jumped: Boolean = false
+        private set
     private var lastX = Double.NaN
     private var lastY = Double.NaN
     private var lastH = Double.NaN
@@ -124,6 +128,7 @@ class PoseWatchdog {
             headingValid = false
         }
         if (hFinite) lastH = headingRad
+        jumped = xyJump || hJump
         return poseValid
     }
 
@@ -131,6 +136,7 @@ class PoseWatchdog {
         positionValid = true
         headingValid = true
         rejections = 0
+        jumped = false
         lastX = Double.NaN
         lastY = Double.NaN
         lastH = Double.NaN

@@ -91,7 +91,7 @@ object DriveConfig {
  * Failsafes:
  * - No follower (drive motors or Pinpoint missing): [Health.ABSENT], nothing runs.
  * - Position NaN or teleporting ([PoseWatchdog]): [poseValid] false until it settles; turret
- *   AIM should read [poseValid]. Driving is unaffected.
+ *   AIM should read [poseValid]. Teleop driving is unaffected.
  * - Pose unusable (NaN, off-field) or heading untrusted (teleport latch), in teleop: [DriveFallback]
  *   stops the follower for one zeroed loop (the same loop the bad pose is read), then drives the wheels itself ([DirectMecanum],
  *   robot-centric, no heading needed) until the pose is usable and the heading trusted for
@@ -102,6 +102,13 @@ object DriveConfig {
  *   forward direction ([headingOffsetRad]).
  * - Follower missing (Pinpoint or Pedro construction failed) but drive motors present: permanent
  *   direct robot-centric driving, [Health.DEGRADED].
+ * - Auto (started, not teleop): any unusable pose (NaN, off-field, untrusted heading, position
+ *   still settling) stops the follower every loop before Pedro drives (Pedro IDLE writes 0) and
+ *   zeroes the wheels directly once, so NaN never reaches Pedro's motor writes and a teleported
+ *   pose is never driven on. [poseValid] reads false meanwhile, so the running DriveTo aborts and
+ *   later motion steps abort at start. A sensor dropout (non-finite, no jump) recovers once the pose
+ *   is back and settled; a teleport ([PoseWatchdog.jumped]) holds still for the rest of auto
+ *   (only [relocalize] clears it).
  * - [forceManual] (gamepad2): robot-centric, no heading lock. [disabled]: zero vector.
  * - Zero vector until [startTeleop]. [start] only arms the subsystem; it never switches the
  *   follower into teleop, so an auto that registers Drive keeps path following.
@@ -120,6 +127,13 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
     private var lastFiniteY = Double.NaN
     private var pendingAction = DriveFallback.Action.NONE
     private val teleopOut = DoubleArray(3)
+
+    /** Auto: the follower is held stopped this loop. */
+    var autoHalted: Boolean = false
+        private set
+    /** Auto: a pose teleport was seen; held for the rest of auto. */
+    private var autoLatched = false
+    private var pendingAutoZero = false
 
     private var started = false
     private var inForward = 0.0
@@ -166,7 +180,7 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
     /** Where the wheels' commands come from right now. */
     val fallbackMode: DriveFallback.Mode get() = if (follower == null) DriveFallback.Mode.DIRECT else fallback.mode
 
-    val poseValid: Boolean get() = follower != null && watchdog.poseValid
+    val poseValid: Boolean get() = follower != null && watchdog.poseValid && !autoHalted
     val headingValid: Boolean get() = follower != null && watchdog.headingValid
     val headingLocked: Boolean get() = headingLock.engaged
 
@@ -234,6 +248,7 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
         watchdog.clearHeadingLoss()
         f.setPose(to)
         headingLock.release()
+        autoLatched = false
     }
 
     fun lockHeading(targetRad: Double) = headingLock.engage(targetRad)
@@ -248,6 +263,9 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
     fun startTeleop() {
         started = true
         teleop = true
+        autoHalted = false
+        autoLatched = false
+        pendingAutoZero = false
         val f = follower
         if (f != null) startManual(f) else direct?.engage()
     }
@@ -271,6 +289,9 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
         lossFromSensor = false
         lastFiniteHeading = Double.NaN
         pendingAction = DriveFallback.Action.NONE
+        autoHalted = false
+        autoLatched = false
+        pendingAutoZero = false
     }
 
     override fun read() {
@@ -299,7 +320,7 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
         limits.maxTurnRadPerSec = Math.toRadians(DriveConfig.maxTurnDegPerSec)
         limits.recoverLoops = DriveConfig.poseRecoverLoops
         watchdog.update(x, y, headingRad, dt, limits)
-        if (teleop) guardPose()
+        if (teleop) guardPose() else if (started) guardAuto()
     }
 
     override fun update() {
@@ -329,7 +350,9 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
 
     override fun write() {
         val f0 = follower
-        if (f0 != null) applyFallbackAction(f0)
+        if (f0 != null) {
+            if (teleop) applyFallbackAction(f0) else if (started) applyAutoHalt(f0)
+        }
         if (!started || !teleop) return
         when (fallbackMode) {
             DriveFallback.Mode.ZEROED -> return // follower stopped: Robot's follower.update() writes 0
@@ -358,6 +381,7 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
             if (robotCentric) "ROBOT-CENTRIC " else "", if (slowMode) "SLOW " else "",
             if (headingLock.engaged) "LOCK" else "",
         )
+        if (autoHalted) telemetry.addLine(if (autoLatched) "Drive: POSE JUMPED, holding still" else "Drive: pose lost, holding still")
     }
 
     /**
@@ -378,6 +402,30 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
         if (action != DriveFallback.Action.NONE) pendingAction = action
     }
 
+    /**
+     * Auto pose guard, in [read] after the watchdog. Decides only; [applyAutoHalt] acts in [write],
+     * before Robot's follower.update().
+     */
+    private fun guardAuto() {
+        if (watchdog.jumped) autoLatched = true
+        // A heading lost to a non-finite reading (no jump) is trusted again once finite.
+        if (!autoLatched && headingRad.isFinite() && !watchdog.headingValid) watchdog.clearHeadingLoss()
+        val usable = x.isFinite() && y.isFinite() && headingRad.isFinite() && Globals.isPlausible(pose)
+        val hold = autoLatched || !usable || !watchdog.poseValid
+        if (hold && !autoHalted) pendingAutoZero = true
+        autoHalted = hold
+    }
+
+    /** Every held loop: follower IDLE (overrides any follow() a step issued this loop). Wheels zeroed directly once. */
+    private fun applyAutoHalt(f: Follower) {
+        if (!autoHalted) return
+        f.stop()
+        if (pendingAutoZero) {
+            pendingAutoZero = false
+            direct?.stop()
+        }
+    }
+
     private fun applyFallbackAction(f: Follower) {
         val action = pendingAction
         pendingAction = DriveFallback.Action.NONE
@@ -392,7 +440,7 @@ class Drive(val follower: Follower?, private val direct: DirectMecanum? = null) 
             }
             DriveFallback.Action.GO_DIRECT -> direct?.engage()
             DriveFallback.Action.RESUME -> {
-                direct?.stop()
+                direct?.release() // zeros and restores the zero-power mode Pedro's cache holds
                 lossFromSensor = false
                 startManual(f)
             }
