@@ -50,6 +50,7 @@ fun autoHiveTracker(alliance: Alliance): HiveTracker = HiveTracker(
         firstTipShots = AutoTiming.firstTipShots
         retargetOnVisionDenial = true
         tipSettleSec = AutoTiming.tipSettleSec
+        visionLookMaxBlockSec = AutoTiming.visionLookMaxBlockSec
     },
 )
 

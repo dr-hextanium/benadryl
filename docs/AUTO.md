@@ -200,6 +200,6 @@ Fixes made because the simulator found them:
 - Plan waits used FTCLib's wall-clock `WaitCommand`; they now use the match clock (`MatchWait`), the same clock as the watchdog.
 
 Open risks (not modeled away):
-- With the Limelight up, the AUTO HiveTracker takes tag votes: a TIP seen flips it, still UP 1.2 s after the last shot re-targets the same CELL, and a count never flips it while vision is looking. Without vision (and in the simulator, which has none) it still flips on shots counted, so a failed first TIP then means a later TipHive launches at a CELL that is still down (G417 risk).
+- With the Limelight up, the AUTO HiveTracker takes tag votes: a TIP seen flips it, still UP 1.8 s after the last shot (sightings after that time only) re-targets the same CELL, and a count does not flip it while vision is looking (for at most `autoTiming.visionLookMaxBlockSec`, 3 s, past the flip delay). Without vision (and in the simulator, which has none) it still flips on shots counted, so a failed first TIP then means a later TipHive launches at a CELL that is still down (G417 risk).
 - The shot model is geometry plus guesses (slip, restitution, no spin, no drag). Its rpm numbers are a seed; measured points from the Shot Table Tuner replace them.
 - Real body is 20.5 in long as modeled, over the 18 in start cube (CAD open question 1).

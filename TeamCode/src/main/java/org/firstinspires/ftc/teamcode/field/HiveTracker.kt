@@ -19,10 +19,14 @@ import kotlin.math.abs
  * - [onShotLanded]: counts POLLEN into the up CELL. Never flips the state on its own (unless
  *   [Config.countMayFlip]); reaching the threshold only raises [tipSuspected], drops confidence,
  *   and lowers the votes vision needs to confirm. A count flip waits while vision is looking at
- *   our HIVE ([onVisionLook]): a TIP in progress shows mid heights, so vision will settle it.
+ *   our HIVE ([onVisionLook]): a TIP in progress shows mid heights, so vision will settle it. That
+ *   wait ends after [Config.visionLookMaxBlockSec] more, so vision that looks but never decides
+ *   cannot block the flip forever.
  * - [Config.retargetOnVisionDenial] (AUTO): vision still sees the up CELL up [Config.tipSettleSec]
  *   after the last counted shot. The TIP failed: the count is cleared ([tipDenials] goes up), so
- *   no count flip happens and the next shooting step fires at the same CELL again.
+ *   no count flip happens and the next shooting step fires at the same CELL again. Only votes
+ *   stamped after the settle time count toward a denial, so the UP sightings of a slow TIP
+ *   (before it starts to move) never deny it.
  *
  * Pure and clock-free: every call takes the current time in seconds. Wiring to gamepad2 and the
  * Limelight belongs in the opmode or subsystem layer.
@@ -48,11 +52,16 @@ class HiveTracker @JvmOverloads constructor(
         /** If true, a shot count past threshold flips the state when vision is stale for [countFlipDelaySec]. */
         @JvmField var countMayFlip = false
         @JvmField var countFlipDelaySec = 3.0
+        /** A count flip waits for a looking vision at most this long past [countFlipDelaySec]. */
+        @JvmField var visionLookMaxBlockSec = 3.0
         @JvmField var manualLockoutSec = Double.POSITIVE_INFINITY
         /** AUTO: a fresh "still up" verdict after [tipSettleSec] past the last shot clears the count (re-target). */
         @JvmField var retargetOnVisionDenial = false
-        /** Seconds after the last counted shot before "still up" means the TIP failed (ball flight plus TIP start). */
-        @JvmField var tipSettleSec = 1.2
+        /**
+         * Seconds after the last counted shot before "still up" means the TIP failed (ball flight
+         * plus a slow TIP start). Only votes stamped after it count toward the denial.
+         */
+        @JvmField var tipSettleSec = 1.8
     }
 
     enum class Source { INITIAL, VISION, MANUAL, COUNT }
@@ -197,8 +206,10 @@ class HiveTracker @JvmOverloads constructor(
             manualLock = false
             conflict = false
         }
-        if (config.countMayFlip && tipSuspected && !manualLock && !isVisionFresh(nowSec) && !isVisionLooking(nowSec) &&
-            !suspectedSinceSec.isNaN() && nowSec - suspectedSinceSec >= config.countFlipDelaySec
+        val suspectedSec = if (suspectedSinceSec.isNaN()) Double.NaN else nowSec - suspectedSinceSec
+        val lookBlocks = isVisionLooking(nowSec) && suspectedSec < config.countFlipDelaySec + config.visionLookMaxBlockSec
+        if (config.countMayFlip && tipSuspected && !manualLock && !isVisionFresh(nowSec) && !lookBlocks &&
+            suspectedSec >= config.countFlipDelaySec
         ) {
             setState(upRole.other, Source.COUNT)
         }
@@ -246,7 +257,7 @@ class HiveTracker @JvmOverloads constructor(
             setState(verdict, Source.VISION)
         } else {
             if (source == Source.COUNT) source = Source.VISION
-            if (config.retargetOnVisionDenial && tipSuspected && !(visionVerdictSec - lastShotSec < config.tipSettleSec)) {
+            if (config.retargetOnVisionDenial && tipSuspected && settledVotesSay(verdict)) {
                 // Still up well after the last shot: the TIP failed. Clear the count so nothing flips
                 // on it and the next shooting step targets this CELL again.
                 tipDenials++
@@ -257,6 +268,26 @@ class HiveTracker @JvmOverloads constructor(
                 suspectedSinceSec = visionVerdictSec
             }
         }
+    }
+
+    /**
+     * True if the votes stamped at least [Config.tipSettleSec] after the last shot alone make a
+     * [verdict] (enough of them, with the supermajority). Votes from before then may show a slow
+     * TIP that has not started to move yet.
+     */
+    private fun settledVotesSay(verdict: CellRole): Boolean {
+        val from = if (lastShotSec.isNaN()) Double.NEGATIVE_INFINITY else lastShotSec + config.tipSettleSec
+        val wantUp = verdict == CellRole.START_UP
+        var agree = 0
+        var total = 0
+        for (i in 0 until voteCount) {
+            val t = voteTimes[i]
+            if (t < from || visionVerdictSec - t > config.voteWindowSec) continue
+            total++
+            if (voteUp[i] == wantUp) agree++
+        }
+        val needed = if (tipSuspected) config.minVotesWhenSuspected else config.minVotes
+        return total >= needed && agree >= config.supermajority * total
     }
 
     private fun setState(role: CellRole, newSource: Source) {

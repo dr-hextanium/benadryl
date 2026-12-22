@@ -52,6 +52,60 @@ class HiveTrackerAutoVisionTest {
     }
 
     @Test
+    fun settleTimeDefaultsTo1point8Seconds() {
+        assertEquals(1.8, AutoTiming.tipSettleSec, 0.0)
+        assertEquals(1.8, HiveTracker.Config().tipSettleSec, 0.0)
+        assertEquals(1.8, autoHiveTracker(Alliance.RED).config.tipSettleSec, 0.0)
+    }
+
+    @Test
+    fun slowTipIsNotDeniedByUpVotesFromBeforeTheSettleTime() {
+        val t = autoHiveTracker(Alliance.RED)
+        t.fire(AutoTiming.firstTipShots, 0.0)
+        // Slow TIP: the CELL still reads UP for most of the settle time, then one late UP sighting
+        // just past it. The verdict it completes is built from votes stamped before the settle time.
+        var now = t.see(up, 34, 0.05)
+        t.see(up, 1, AutoTiming.tipSettleSec + 0.05)
+        assertEquals(0, t.tipDenials)
+        assertTrue(t.tipSuspected)
+        now = AutoTiming.tipSettleSec + 0.1
+        while (now < 2.6) {
+            t.onVisionLook(now)
+            t.onTagObservation(startUpTag, (up + down) / 2, now)
+            t.update(now)
+            now += 0.05
+        }
+        t.see(down, 10, now)
+        assertEquals(0, t.tipDenials)
+        assertEquals(CellRole.START_DOWN, t.upRole)
+    }
+
+    @Test
+    fun enoughUpVotesAfterTheSettleTimeStillDeny() {
+        val t = autoHiveTracker(Alliance.RED)
+        t.fire(AutoTiming.firstTipShots, 0.0)
+        t.see(up, 34, 0.05)
+        t.see(up, t.config.minVotesWhenSuspected, AutoTiming.tipSettleSec + 0.01)
+        assertEquals(1, t.tipDenials)
+    }
+
+    @Test
+    fun visionThatLooksButNeverDecidesCannotBlockTheCountFlipForever() {
+        val t = autoHiveTracker(Alliance.RED)
+        t.fire(AutoTiming.firstTipShots, 0.0)
+        var now = 0.0
+        val limit = AutoTiming.countFlipDelaySec + t.config.visionLookMaxBlockSec + 0.2
+        while (now < limit) {
+            t.onVisionLook(now)
+            t.onTagObservation(startUpTag, (up + down) / 2, now)
+            t.update(now)
+            now += 0.05
+        }
+        assertEquals(CellRole.START_DOWN, t.upRole)
+        assertEquals(HiveTracker.Source.COUNT, t.source)
+    }
+
+    @Test
     fun countNeverFlipsWhileVisionIsLookingAtOurHive() {
         val t = autoHiveTracker(Alliance.RED)
         t.fire(AutoTiming.firstTipShots, 0.0)

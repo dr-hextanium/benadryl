@@ -60,9 +60,11 @@ Failsafes:
 - A vision-made flip of our HIVE fires one HIVE_TIPPED cue (tap then buzz, purple, 4 s
   cooldown). Manual toggles and shot counting never fire it.
 - AUTO feeds the same votes to its tracker. Any frame with one of our HIVE tags (any height) is a
-  "look": while vision looks, a shot count never flips the CELL, vision decides. Still UP
-  `autoTiming.tipSettleSec` (1.2 s) after the last counted shot means the TIP failed: the count
-  clears and the next shooting step fires at the same CELL. With no look at all, the count flips
+  "look": while vision looks, a shot count does not flip the CELL, vision decides; after
+  `autoTiming.visionLookMaxBlockSec` (3 s) past the flip delay the count flips anyway. Still UP
+  `autoTiming.tipSettleSec` (1.8 s) after the last counted shot means the TIP failed: the count
+  clears and the next shooting step fires at the same CELL. Only sightings stamped after the
+  settle time count toward that, so a slow TIP is not denied. With no look at all, the count flips
   after `autoTiming.countFlipDelaySec` as before. ConfirmTip waits up to
   `autoTiming.tipConfirmVisionMaxSec` (2.5 s) while vision watches a TIP in progress.
 - Teleop order is unchanged: manual > vision > counting (counting never flips in teleop).

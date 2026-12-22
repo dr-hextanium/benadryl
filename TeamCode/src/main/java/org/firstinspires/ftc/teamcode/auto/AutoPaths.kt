@@ -158,9 +158,12 @@ object AutoTiming {
     @JvmField var countFlipDelaySec = 0.8
     /**
      * Auto HiveTracker: vision still seeing the up CELL up this long after the last counted shot
-     * means the TIP failed; the next shooting step re-targets the same CELL (s).
+     * means the TIP failed; the next shooting step re-targets the same CELL (s). Only sightings
+     * after this time count, so a slow TIP is not denied.
      */
-    @JvmField var tipSettleSec = 1.2
+    @JvmField var tipSettleSec = 1.8
+    /** Auto HiveTracker: a counted TIP waits for a watching vision at most this long past countFlipDelaySec (s). */
+    @JvmField var visionLookMaxBlockSec = 3.0
     /** ConfirmTip may wait past tipConfirmSec, up to this, while vision is watching our HIVE (s). */
     @JvmField var tipConfirmVisionMaxSec = 2.5
 
@@ -210,6 +213,7 @@ object AutoTiming {
         Tunables.register("autoTiming.firstTipShots", ::firstTipShots)
         Tunables.register("autoTiming.dryFeedSec", ::dryFeedSec)
         Tunables.register("autoTiming.tipSettleSec", ::tipSettleSec)
+        Tunables.register("autoTiming.visionLookMaxBlockSec", ::visionLookMaxBlockSec)
         Tunables.register("autoTiming.tipConfirmVisionMaxSec", ::tipConfirmVisionMaxSec)
     }
 }
