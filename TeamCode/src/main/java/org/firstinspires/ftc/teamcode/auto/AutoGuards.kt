@@ -105,3 +105,70 @@ class Deadline {
     fun expired(nowSec: Double): Boolean =
         !timeoutSec.isFinite() || timeoutSec <= 0.0 || nowSec - startSec >= timeoutSec
 }
+
+/**
+ * Ends a feed that has run dry: [dry] once the gate has been open (measured, [update]'s gateOpen)
+ * for [update]'s limitSec in total since the last counted shot, or since [reset]. Time with the gate
+ * closed (aiming, spinning up, moving) does not count. Pure and allocation-free.
+ */
+class DryFeedWatch {
+    private var lastSec = Double.NaN
+    private var openSec = 0.0
+
+    var dry: Boolean = false
+        private set
+
+    fun reset(nowSec: Double) {
+        lastSec = nowSec
+        openSec = 0.0
+        dry = false
+    }
+
+    fun update(nowSec: Double, gateOpen: Boolean, shotCounted: Boolean, limitSec: Double) {
+        val dt = if (lastSec.isNaN()) 0.0 else (nowSec - lastSec).coerceAtLeast(0.0)
+        lastSec = nowSec
+        if (shotCounted) {
+            openSec = 0.0
+        } else if (gateOpen) {
+            openSec += dt
+        }
+        dry = openSec >= limitSec
+    }
+}
+
+/**
+ * POLLEN on board, counted in software (the robot has no ball sensor, docs/CAD.md). Starts at the
+ * 4 preloads; a shooting step subtracts its counted shots (0 after a dry feed); a Collect is
+ * assumed to fill the robot (worst case for G407). [collectGate] aborts a Collect while anything
+ * may still be on board, so the intake never pushes a 5th element (G407: no more than 4 at once).
+ */
+class HeldEstimate(var count: Int = PRELOADS) {
+    /** First phase of a Collect: aborts it unless the robot is believed empty. */
+    inner class Gate(private val label: String) : com.arcrobotics.ftclib.command.CommandBase(), StepPhase {
+        override var abortReason: String? = null
+            private set
+        var ran = false
+            private set
+
+        override fun initialize() {
+            ran = count <= 0
+            abortReason = if (ran) null else "$label skipped: may still hold $count POLLEN (G407)"
+        }
+
+        override fun isFinished(): Boolean = true
+    }
+
+    fun collectGate(label: String): Gate = Gate(label)
+
+    fun afterShoot(counted: Int, ranDry: Boolean) {
+        count = if (ranDry) 0 else (count - counted).coerceAtLeast(0)
+    }
+
+    fun afterCollect(gate: Gate) {
+        if (gate.ran) count = PRELOADS
+    }
+
+    companion object {
+        const val PRELOADS = 4
+    }
+}

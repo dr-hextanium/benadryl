@@ -19,7 +19,9 @@ import org.firstinspires.ftc.teamcode.auto.builder.BuilderMenu
 import org.firstinspires.ftc.teamcode.auto.builder.BuilderScreen
 import org.firstinspires.ftc.teamcode.auto.builder.ConfigCodec
 import org.firstinspires.ftc.teamcode.auto.builder.MenuAction
+import org.firstinspires.ftc.teamcode.auto.builder.AutoStep
 import org.firstinspires.ftc.teamcode.auto.builder.MenuState
+import org.firstinspires.ftc.teamcode.auto.builder.AutoTuning
 import org.firstinspires.ftc.teamcode.auto.builder.Preset
 import org.firstinspires.ftc.teamcode.control.TimeSource
 import org.firstinspires.ftc.teamcode.core.Devices
@@ -61,6 +63,7 @@ class BuilderAuto : LinearOpMode() {
         val tunables = Tunables.load()
         AutoPaths.hashCode() // register auto.* keys so stored values apply
         AutoTiming.hashCode()
+        AutoTuning.hashCode() // auto.advancedTuned: clears NEEDS TUNING on T2/T3
         val drive = Drive.create(hardwareMap)
         Robot.follower = drive.follower
         val shooter = Shooter(hardwareMap)
@@ -91,7 +94,7 @@ class BuilderAuto : LinearOpMode() {
             for (action in buttons.pressed) state = BuilderMenu.handle(state, action)
             state = BuilderMenu.tick(state, gamepad1.options, clock.seconds())
             if (state.locked && !wasLocked) save(state)
-            screen.show(telemetry, state, clock.milliseconds().toLong(), notes)
+            screen.show(telemetry, state, clock.milliseconds().toLong(), notes + shotNote(state))
         }
         val alliance = state.alliance
         val config = state.config
@@ -227,5 +230,15 @@ class BuilderAuto : LinearOpMode() {
         /** Match telemetry at 250 ms (docs/ARCHITECTURE.md loop-time rules). */
         const val TELEMETRY_INTERVAL_MS = 250.0
         const val LOG_LINES = 8
+    }
+
+    /** Warns when the plan shoots but no pose on our half is inside the shot envelope (ShotEnvelope). */
+    private fun shotNote(state: MenuState): List<String> {
+        val shoots = state.config.steps.any { it is AutoStep.ScorePreload || it is AutoStep.TipHive }
+        if (!shoots || CellRole.values().any { AutoTargets.shoot(state.alliance, it) != null }) return emptyList()
+        return listOf(
+            "<font color=\"#FFB000\">No shot pose in the %.0f-%.0f in envelope: shooting steps are skipped</font>"
+                .format(AutoPaths.shotDistanceMinIn, AutoPaths.shotDistanceMaxIn),
+        )
     }
 }

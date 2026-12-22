@@ -18,17 +18,47 @@ import kotlin.math.PI
 import kotlin.math.abs
 
 class AutoPlannerTest {
-    /** Every named target for [a], in a plausible plan order. */
+    /**
+     * Every target a step may drive to from anywhere, for [a]. Pickup poses are not in it: Collect
+     * only ever drives to a pickup from its approach ([pickups]), often facing a wall where a turn
+     * would not fit.
+     */
     private fun targets(a: Alliance): List<Pair<String, FieldPose>> {
         val out = ArrayList<Pair<String, FieldPose>>()
         for (p in StartPosition.values()) out += "leave $p" to AutoTargets.leave(a, p)
-        for (r in CellRole.values()) out += "shoot $r" to AutoTargets.shoot(a, r)
-        for (s in PickupSpot.values()) {
-            out += "approach $s" to AutoTargets.collectApproach(a, s)
-            out += "pickup $s" to AutoTargets.collectPickup(a, s)
-        }
+        for (r in CellRole.values()) AutoTargets.shoot(a, r)?.let { out += "shoot $r" to it }
+        for (s in PickupSpot.values()) out += "approach $s" to AutoTargets.collectApproach(a, s)
         out += "park" to AutoTargets.park(a)
         return out
+    }
+
+    private fun pickups(a: Alliance) = PickupSpot.values().map { "pickup $it" to AutoTargets.collectPickup(a, it) }
+
+    @Test
+    fun everyPickupIsReachableFromItsApproachAndLeadsEverywhere() {
+        for (a in Alliance.values()) {
+            val planner = AutoPlanner(a)
+            for (s in PickupSpot.values()) {
+                val path = planner.route("approach $s -> pickup", AutoTargets.collectApproach(a, s), AutoTargets.collectPickup(a, s))
+                assertNotNull("$a approach $s -> pickup has no safe route", path)
+                assertTrue("$a pickup $s must not turn near the wall", (0 until path!!.segmentCount).none { path.isTurning(it) })
+            }
+            for ((fromName, from) in pickups(a)) {
+                for ((toName, to) in targets(a)) {
+                    assertNotNull("$a $fromName -> $toName has no safe route", planner.route("x", from, to))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun turningNextToAWallIsRejected() {
+        val planner = AutoPlanner(Alliance.RED)
+        // 180 deg turn ending 9 in off the audience wall: the long side sweeps through it.
+        val turn = PlannedPath("t", listOf(FieldPose(30.0, 30.0, PI / 2), FieldPose(30.0, 13.6, 3 * PI / 2)))
+        assertEquals("segment 0 turns too close to a wall", planner.check(turn))
+        val straight = PlannedPath("s", listOf(FieldPose(30.0, 30.0, 3 * PI / 2), FieldPose(30.0, 13.5, 3 * PI / 2)))
+        assertNull(planner.check(straight))
     }
 
     private fun starts(a: Alliance) = StartPosition.values().map { "start $it" to AutoTargets.start(a, it) }
@@ -37,7 +67,7 @@ class AutoPlannerTest {
     fun everyTargetIsReachableFromEveryStartAndTargetOnBothAlliances() {
         for (a in Alliance.values()) {
             val planner = AutoPlanner(a)
-            val froms = starts(a) + targets(a)
+            val froms = starts(a) + targets(a) + pickups(a)
             for ((fromName, from) in froms) {
                 for ((toName, to) in targets(a)) {
                     val path = planner.route("$fromName -> $toName", from, to)
@@ -94,7 +124,6 @@ class AutoPlannerTest {
 
     @Test
     fun targetsRotateBetweenAlliances() {
-        for (r in CellRole.values()) assertRotated(AutoTargets.shoot(Alliance.RED, r), AutoTargets.shoot(Alliance.BLUE, r))
         assertRotated(AutoTargets.park(Alliance.RED), AutoTargets.park(Alliance.BLUE))
         // Start positions are absolute sides: blue at the audience wall is red's far start rotated.
         assertRotated(
@@ -160,7 +189,10 @@ class AutoPlannerTest {
                 assertTrue("$a $p leave", planner.isOffWall(leave.x, leave.y, leave.headingRad))
                 val start = AutoTargets.start(a, p)
                 // 18 in start size: half 9 to the wall face.
-                val wallGap = minOf(abs(start.y - Field.WALL_INNER_MIN), abs(Field.WALL_INNER_MAX - start.y)) - 9.0
+                val wallGap = minOf(
+                    minOf(abs(start.y - Field.WALL_INNER_MIN), abs(Field.WALL_INNER_MAX - start.y)),
+                    minOf(abs(start.x - Field.WALL_INNER_MIN), abs(Field.WALL_INNER_MAX - start.x)),
+                ) - 9.0
                 assertEquals("$a $p start touches the wall", 0.0, wallGap, 1e-6)
                 assertTrue(SideGuard(a).isPoseSafe(start))
             }
@@ -168,13 +200,49 @@ class AutoPlannerTest {
     }
 
     @Test
-    fun shootingPosesHaveValidAim() {
+    fun shootingPosesAreInsideTheEnvelopeAndSafeOrAbsent() {
         val solver = AimSolver()
         for (a in Alliance.values()) {
             for (r in CellRole.values()) {
-                val sol = solver.solve(AutoTargets.shoot(a, r), FieldMap.cellOpening(a, r))
-                assertTrue("$a $r aim ${sol.status}", sol.valid)
+                val pose = AutoTargets.shoot(a, r) ?: continue
+                val cell = FieldMap.cellOpening(a, r)
+                assertTrue("$a $r in envelope", ShotEnvelope.contains(pose.x, pose.y, cell))
+                assertNull(AutoPlanner(a).poseProblem(pose))
+                assertTrue("$a $r aim", solver.solve(pose, cell).valid)
             }
+        }
+    }
+
+    @Test
+    fun noShotPoseExistsOnOurHalfWithTheDefaultEnvelope() {
+        // The shooter model's 80 in minimum is farther than any safe pose on our half gets from
+        // either of our CELLS on the side it faces (about 64 in): AUTO cannot launch.
+        for (a in Alliance.values()) {
+            for (r in CellRole.values()) {
+                assertNull("$a $r", AutoTargets.shoot(a, r))
+                assertTrue(ShotEnvelope.farthestSafeDistance(a, r) < AutoPaths.shotDistanceMinIn)
+            }
+        }
+    }
+
+    @Test
+    fun shotPoseIsFoundWhenTheEnvelopeAllowsIt() {
+        val saved = Triple(AutoPaths.shotDistanceIn, AutoPaths.shotDistanceMinIn, AutoPaths.shotDistanceMaxIn)
+        try {
+            AutoPaths.shotDistanceIn = 40.0
+            AutoPaths.shotDistanceMinIn = 30.0
+            AutoPaths.shotDistanceMaxIn = 60.0
+            for (a in Alliance.values()) {
+                val pose = AutoTargets.shoot(a, CellRole.START_UP)
+                assertNotNull("$a", pose)
+                val d = ShotEnvelope.distanceIn(pose!!.x, pose.y, FieldMap.cellOpening(a, CellRole.START_UP))
+                assertEquals(40.0, d, 2.0)
+                assertNull(AutoPlanner(a).poseProblem(pose))
+            }
+        } finally {
+            AutoPaths.shotDistanceIn = saved.first
+            AutoPaths.shotDistanceMinIn = saved.second
+            AutoPaths.shotDistanceMaxIn = saved.third
         }
     }
 

@@ -101,12 +101,19 @@ class BuilderScreen(
             return when (section) {
                 Section.ALLIANCE ->
                     "<font color=\"${allianceColor(state.alliance)}\">${state.alliance.name}</font>"
-                Section.START -> esc(config.startPosition.label)
+                Section.START -> {
+                    val best = config.preset.defaultStart(state.alliance)
+                    if (best == null || best == config.startPosition) {
+                        esc(config.startPosition.label)
+                    } else {
+                        "${esc(config.startPosition.label)} <font color=\"$AMBER\">(optimal: ${esc(best.label)})</font>"
+                    }
+                }
                 Section.DELAY -> formatSec(config.startDelaySec)
                 Section.PRESET -> state.previewPreset?.takeIf { it != config.preset }?.let {
-                    "${esc(config.preset.label)} <font color=\"$AMBER\">&#8594; ${esc(it.label)}: " +
+                    "${esc(config.preset.label)} <font color=\"$AMBER\">&#8594; ${esc(it.label)}${tuningTag(it)}: " +
                         "${esc(previewPlan(it, state))} (X applies)</font>"
-                } ?: esc(config.preset.label)
+                } ?: (esc(config.preset.label) + tuningTag(config.preset))
                 Section.STEPS -> "${config.steps.size} steps"
                 Section.REVIEW -> if (report.hasErrors) {
                     "<font color=\"$RED\">check warnings</font>"
@@ -115,6 +122,10 @@ class BuilderScreen(
                 }
             }
         }
+
+        /** Amber NEEDS TUNING after a preset that is not field-tested yet ([Preset.awaitingTuning]). */
+        private fun tuningTag(preset: Preset): String =
+            if (preset.awaitingTuning) " <font color=\"$AMBER\"><b>NEEDS TUNING</b></font>" else ""
 
         private fun previewPlan(preset: Preset, state: MenuState): String {
             val steps = if (preset == Preset.CUSTOM) state.customSteps ?: state.config.steps else Presets.stepsFor(preset)

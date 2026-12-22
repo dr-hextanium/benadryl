@@ -111,7 +111,14 @@ object BuilderMenu {
     private fun adjustSection(state: MenuState, dir: Int): MenuState {
         val config = state.config
         return when (state.section) {
-            Section.ALLIANCE -> state.copy(alliance = state.alliance.shift(dir))
+            Section.ALLIANCE -> {
+                // The preset's optimized start is alliance-relative; keep it following the alliance
+                // unless the start was changed by hand.
+                val next = state.alliance.shift(dir)
+                val followsPreset = config.preset.defaultStart(state.alliance) == config.startPosition
+                val start = if (followsPreset) config.preset.defaultStart(next)!! else config.startPosition
+                state.copy(alliance = next, config = config.copy(startPosition = start))
+            }
             Section.START -> state.withConfig(config.copy(startPosition = config.startPosition.shift(dir)))
             Section.DELAY -> {
                 val delay = (config.startDelaySec + dir * AutoConfig.DELAY_STEP_SEC)
@@ -171,11 +178,15 @@ object BuilderMenu {
         AutoStep.Park -> AutoStep.Wait(1.0)
     }
 
-    /** Apply [preset]: its steps, or the saved hand-edited steps for CUSTOM. */
+    /**
+     * Apply [preset]: its steps, or the saved hand-edited steps for CUSTOM, and its optimized start
+     * for the current alliance (CUSTOM keeps the start). Start can still be changed afterwards.
+     */
     private fun applyPreset(state: MenuState, preset: Preset): MenuState {
         val steps = if (preset == Preset.CUSTOM) state.customSteps ?: state.config.steps else Presets.stepsFor(preset)
+        val start = preset.defaultStart(state.alliance) ?: state.config.startPosition
         return state.copy(
-            config = state.config.copy(preset = preset, steps = steps),
+            config = state.config.copy(preset = preset, steps = steps, startPosition = start),
             previewPreset = null,
             stepCursor = 0,
         )

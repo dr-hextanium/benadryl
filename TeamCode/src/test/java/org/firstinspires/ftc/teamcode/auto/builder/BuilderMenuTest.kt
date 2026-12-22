@@ -140,4 +140,33 @@ class BuilderMenuTest {
         val s = MenuState()
         assertEquals(s, BuilderMenu.tick(s, lockDown = true, nowSec = 10.0))
     }
+
+    @Test
+    fun applyingPresetSetsItsOptimalStartForTheAlliance() {
+        for (alliance in Alliance.values()) {
+            var s = MenuState(alliance = alliance, section = Section.PRESET)
+            while (s.previewPreset != Preset.PRELOAD_TIP_PARK) s = s.press(MenuAction.RIGHT)
+            s = s.press(MenuAction.SELECT)
+            assertEquals(Preset.PRELOAD_TIP_PARK.defaultStart(alliance), s.config.startPosition)
+        }
+    }
+
+    @Test
+    fun startFollowsAllianceUntilChangedByHand() {
+        val red = MenuState(
+            config = AutoConfig(
+                startPosition = Preset.PRELOAD_TIP_PARK.defaultStart(Alliance.RED)!!,
+                preset = Preset.PRELOAD_TIP_PARK,
+                steps = Presets.preloadTipPark(),
+            ),
+        )
+        val blue = red.press(MenuAction.RIGHT)
+        assertEquals(Alliance.BLUE, blue.alliance)
+        assertEquals(Preset.PRELOAD_TIP_PARK.defaultStart(Alliance.BLUE), blue.config.startPosition)
+        // A hand-picked start is kept across an alliance change.
+        val hand = blue.copy(section = Section.START).press(MenuAction.RIGHT)
+        assertTrue(hand.config.startPosition != blue.config.startPosition)
+        val back = hand.copy(section = Section.ALLIANCE).press(MenuAction.RIGHT)
+        assertEquals(hand.config.startPosition, back.config.startPosition)
+    }
 }

@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.auto.builder
 
+import org.firstinspires.ftc.teamcode.core.Alliance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,8 +34,38 @@ class PresetsTest {
     }
 
     @Test
-    fun maxTipsCollectsBeforeEveryTip() {
-        val report = PlanValidator.validate(AutoConfig(preset = Preset.MAX_TIPS, steps = Presets.maxTips()))
-        assertTrue(report.warnings.none { it.message.contains("Tip hive") })
+    fun tierPresetsCollectBeforeEveryTip() {
+        for (preset in listOf(Preset.GARDEN_TIP_PARK, Preset.GARDEN_LZ_CYCLE)) {
+            val report = PlanValidator.validate(AutoConfig(preset = preset, steps = Presets.stepsFor(preset)))
+            assertTrue(preset.name, report.warnings.none { it.message.contains("Tip hive") })
+        }
+    }
+
+    @Test
+    fun advancedTiersNeedTuningUntilFlagged() {
+        val saved = AutoTuning.advancedAutosTuned
+        try {
+            AutoTuning.advancedAutosTuned = false
+            for (preset in fixed) {
+                val report = PlanValidator.validate(AutoConfig(preset = preset, steps = Presets.stepsFor(preset)))
+                val flagged = report.warnings.any { "NEEDS TUNING" in it.message }
+                assertEquals(preset.name, preset == Preset.GARDEN_TIP_PARK || preset == Preset.GARDEN_LZ_CYCLE, flagged)
+                assertFalse(report.hasErrors)
+            }
+            AutoTuning.advancedAutosTuned = true
+            assertFalse(Preset.GARDEN_LZ_CYCLE.awaitingTuning)
+        } finally {
+            AutoTuning.advancedAutosTuned = saved
+        }
+    }
+
+    @Test
+    fun defaultStartIsAllianceRelative() {
+        for (preset in fixed) {
+            val red = preset.defaultStart(Alliance.RED)!!
+            val blue = preset.defaultStart(Alliance.BLUE)!!
+            assertTrue("$preset: red and blue optimal starts are opposite absolute sides", red != blue)
+        }
+        assertEquals(null, Preset.CUSTOM.defaultStart(Alliance.RED))
     }
 }
