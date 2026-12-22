@@ -249,7 +249,7 @@ Do these **in order**. Each step names its OpMode, what to watch, where the resu
   2. In **Teleop Red**, hold R2 near the HIVE and watch the aim. Use dpad left and right (turret trim +/- 1 deg, max 10) to correct a steady error. A big steady error means a wrong `turret.centerPosition`.
   - Done when: AIM keeps the turret on the up CELL as you drive, and the turret does not jam (TURRET_JAM long red rumble).
   - Jams are judged only once the command has held still for `turret.settleMs` (300 ms) and the lag-modeled estimate (`turret.estimatedSpeedDegPerSec`, `turret.estimatedLagMs`) says it arrived, so a swing or AIM while the robot turns never jams. False jams after a stop: raise `turret.settleMs`.
-  - The servos are limp in INIT; at START the turret command starts from the first analog reading and slews to its goal.
+  - The servos are limp in INIT; at START the open-loop estimate starts from the first analog reading, so arrival is judged on the real move.
   - The feedback counts as tracking only after agreeing at two angles `turret.analogTrackMinDeg` (30) apart. If the Driver Station shows `turret feedback IMPLAUSIBLE: reading is mirrored`, flip `turret.analogInverted` (or move the feedback wire to the other servo); other IMPLAUSIBLE hints point at `turret.analogZeroServoDeg` (re-run Encoder Zeroer). The turret then runs open loop until restart.
 
 - [ ] **5. Gate and Depollinator timing.** OpMode: **Servo Timing Tune** (Tune), targets gate and Depollinator.

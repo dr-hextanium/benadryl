@@ -39,6 +39,7 @@ class TurretSimTest {
     private val savedSoftMax = TurretConfig.softMaxDeg
     private val savedFixed = TurretConfig.fixedDeg
     private val savedAnalogInverted = TurretConfig.analogInverted
+    private val savedZero = TurretConfig.analogZeroServoDeg
 
     /** Physical turret angle. */
     private var actualDeg = 0.0
@@ -64,6 +65,7 @@ class TurretSimTest {
         TurretConfig.softMaxDeg = savedSoftMax
         TurretConfig.fixedDeg = savedFixed
         TurretConfig.analogInverted = savedAnalogInverted
+        TurretConfig.analogZeroServoDeg = savedZero
     }
 
     private fun writeAnalog() {
@@ -108,8 +110,9 @@ class TurretSimTest {
         TurretConfig.fixedDeg = 0.0
         startAt(50.0)
         run(0.02)
-        assertEquals(50.0, turret.estimatedDeg, 1.5)
-        assertTrue("command starts where the turret is", abs(turret.commandDeg - 50.0) < 10.0)
+        // Seeded at 50, then one loop of modeled motion toward the 0 command (8 deg at 400 deg/s).
+        assertEquals("estimate starts where the turret is", 50.0 - 8.0, turret.estimatedDeg, 1.0)
+        assertEquals("the command is not moved by the reading", 0.0, turret.commandDeg, 1e-9)
         run(2.0)
         assertFalse(sawJam)
         assertFalse(turret.feedbackRejected)
@@ -170,5 +173,18 @@ class TurretSimTest {
         assertEquals(TurretFeedbackFault.IMPLAUSIBLE, turret.feedback.fault)
         assertEquals(TurretFeedbackHint.MIRRORED, turret.feedback.hint)
         assertTrue(Robot.warnings.any { it.contains("analogInverted") })
+    }
+
+    @Test fun wrongAnalogInversionWithACalibratedZeroStillHintsMirrored() {
+        TurretConfig.analogZeroServoDeg = 100.0
+        wireMirrored = true
+        TurretConfig.fixedDeg = 0.0
+        startAt(0.0)
+        run(1.0)
+        TurretConfig.fixedDeg = 40.0
+        run(2.0)
+        assertFalse(sawJam)
+        assertEquals(TurretFeedbackFault.IMPLAUSIBLE, turret.feedback.fault)
+        assertEquals(TurretFeedbackHint.MIRRORED, turret.feedback.hint)
     }
 }

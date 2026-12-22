@@ -79,6 +79,19 @@ class TurretFeedbackMonitorTest {
         )
     }
 
+    @Test fun readingMirroredAboutACalibratedZeroIsRecognized() {
+        // Encoder Zeroer ran with the wrong inversion (or the wire is on the mirrored servo): the
+        // reading is mirrored about the saved zero, so it agrees at center only.
+        val z = 100.0
+        fun mirroredEnc(deg: Double) = ((z - deg / ratio) % 360.0 + 360.0) % 360.0
+        fun correctEnc(deg: Double) = ((z + deg / ratio) % 360.0 + 360.0) % 360.0
+        assertEquals(0.0, TurretFeedbackMonitor.measuredTurretDeg(mirroredEnc(0.0), z, ratio, false, 0.0), 1e-6)
+        assertEquals(-40.0, TurretFeedbackMonitor.measuredTurretDeg(mirroredEnc(40.0), z, ratio, false, 40.0), 1e-6)
+        assertTrue(TurretFeedbackMonitor.looksMirrored(mirroredEnc(40.0), z, ratio, false, 40.0, 5.0))
+        assertFalse(TurretFeedbackMonitor.looksMirrored(correctEnc(40.0), z, ratio, false, 40.0, 5.0))
+        assertFalse(TurretFeedbackMonitor.looksMirrored(correctEnc(40.0) + 20.0, z, ratio, false, 40.0, 5.0))
+    }
+
     @Test fun movingCommandIsNeverJudgedButJudgingResumesWhenItStops() {
         track()
         // AIM while the robot turns: the command keeps moving, the servo lags it by 15 deg.

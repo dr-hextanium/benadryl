@@ -431,15 +431,18 @@ class TurretFeedbackMonitor {
         }
 
         /**
-         * True if the Axon reading [encoderDeg] (0..360, after the configured inversion) agrees with
-         * [commandDeg] within [toleranceDeg] once mirrored (360 - reading): the configured
-         * analogInverted is wrong, or the wire comes from the other, mirrored servo.
+         * True if the Axon reading [encoderDeg] (0..360, after the configured inversion) disagrees
+         * with [commandDeg] but agrees within [toleranceDeg] once mirrored: about the zero
+         * (2 x zero - reading: zeroed with the wrong inversion, or the wire on the other, mirrored
+         * servo) or about 0 (360 - reading: analogInverted flipped after zeroing).
          */
         fun looksMirrored(encoderDeg: Double, zeroServoDeg: Double, ratio: Double, inverted: Boolean, commandDeg: Double, toleranceDeg: Double): Boolean {
             if (!encoderDeg.isFinite() || !commandDeg.isFinite()) return false
             val direct = measuredTurretDeg(encoderDeg, zeroServoDeg, ratio, inverted, commandDeg)
-            val mirrored = measuredTurretDeg(360.0 - encoderDeg, zeroServoDeg, ratio, inverted, commandDeg)
-            return abs(mirrored - commandDeg) <= toleranceDeg && abs(direct - commandDeg) > toleranceDeg
+            if (abs(direct - commandDeg) <= toleranceDeg) return false
+            val aboutZero = measuredTurretDeg(2.0 * zeroServoDeg - encoderDeg, zeroServoDeg, ratio, inverted, commandDeg)
+            val aboutOrigin = measuredTurretDeg(360.0 - encoderDeg, zeroServoDeg, ratio, inverted, commandDeg)
+            return abs(aboutZero - commandDeg) <= toleranceDeg || abs(aboutOrigin - commandDeg) <= toleranceDeg
         }
 
         /** Voltage the Axon should report at [commandDeg]: the inverse of [measuredTurretDeg]. */

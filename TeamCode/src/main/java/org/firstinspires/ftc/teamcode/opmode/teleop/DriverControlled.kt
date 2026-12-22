@@ -186,7 +186,8 @@ abstract class DriverControlled : OpModeBase() {
         turretAimValid = aim.posePlausible && drive.poseValid && Automation.enabled
         TeleopConfig.rangeGate(aimGate.config)
         val rawRpm = if (aim.valid) shooter.rpmForDistance(aim.distanceIn, c.preset, aim.approachDeg) else Double.NaN
-        aimGate.update(now, aim.valid, !turretAimValid, rawRpm)
+        // Outside the turret limits the turret parks at a limit and may read on target: never debounced.
+        aimGate.update(now, aim.valid, !turretAimValid || aim.status == AimSolver.Status.OUTSIDE_TURRET_LIMITS, rawRpm)
         aimValid = turretAimValid && aimGate.valid
         when (c.effectiveAimMode) {
             AimMode.AIM -> if (c.shooting || TeleopConfig.preAim) {

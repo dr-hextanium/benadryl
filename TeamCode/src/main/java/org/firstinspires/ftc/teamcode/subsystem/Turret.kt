@@ -193,7 +193,7 @@ fun TurretConfig.feedbackParams(into: TurretFeedbackMonitor.Params) {
  * [TurretConfig.maxJams] in a row the feedback is rejected and the turret runs open loop.
  * [disabled]: PWM off (limp). No motion before [start] (also covers auto INIT, LESSONS 22).
  * The servos are limp in INIT, so the turret may sit anywhere at START: the first valid analog
- * reading after [start] seeds the command and the estimate, and the command slews from there.
+ * reading after [start] seeds the open-loop estimate, so arrival is judged on the real move.
  */
 class Turret(
     hardwareMap: HardwareMap,
@@ -399,11 +399,11 @@ class Turret(
             if (encoder == null || feedbackRejected) {
                 seedPending = false
             } else if (measuredDeg.isFinite()) {
-                // Limp in INIT: start from where the turret actually is, not from the assumed center.
+                // Limp in INIT: the estimate starts where the turret actually is, not at the assumed
+                // center, so arrival is judged on the real move. The command is left alone: a
+                // miscalibrated reading must never swing the turret.
                 seedPending = false
-                commandDeg = mapping.clamp(measuredDeg)
-                slew.reset(commandDeg)
-                estimator.reset(commandDeg)
+                estimator.reset(mapping.clamp(measuredDeg))
             }
         }
 
