@@ -145,4 +145,38 @@ class AutoHiveTest {
         drive.end(false)
         assertFalse(activity.active)
     }
+
+    @Test
+    fun feedStopsWhenTheTrackedCellFlipsMidVolley() {
+        val t = autoHiveTracker(Alliance.RED)
+        val flipsAtStart = t.flips
+        assertFalse(feedDone(counted = 1, target = 4, ranDry = false, flipsAtStart = flipsAtStart, tracker = t))
+        // Vision sees the TIP during a re-target volley: the latched CELL is now down (G417).
+        var now = 0.0
+        repeat(10) {
+            t.onTagObservation(startUpTag, FieldMap.TAG_Z_DOWN, now)
+            now += 0.05
+        }
+        assertEquals(CellRole.START_DOWN, t.upRole)
+        assertTrue(feedDone(counted = 1, target = 4, ranDry = false, flipsAtStart = flipsAtStart, tracker = t))
+        assertTrue(feedDone(counted = 4, target = 4, ranDry = false, flipsAtStart = t.flips, tracker = t))
+        assertTrue(feedDone(counted = 0, target = 4, ranDry = true, flipsAtStart = t.flips, tracker = t))
+    }
+
+    @Test
+    fun pathActivityClearsWhenTheStepDeadlineCutsADriveShort() {
+        val clock = FakeTimeSource()
+        val activity = PathActivity()
+        val drive = DriveTo("go", StillFollower(), AutoPlanner(Alliance.RED), { FieldPose(30.0, 40.0, PI / 2) }, { 1.0 }, clock, activity = activity)
+        val step = TimedStep("s", { 0.1 }, listOf(drive, RunOnce {}), clock, {})
+        step.initialize()
+        assertTrue(activity.active)
+        repeat(10) {
+            clock.advance(0.02)
+            step.execute()
+        }
+        assertTrue(step.isFinished)
+        step.end(false)
+        assertFalse(activity.active)
+    }
 }

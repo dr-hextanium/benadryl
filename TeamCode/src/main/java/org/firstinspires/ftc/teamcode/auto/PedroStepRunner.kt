@@ -200,13 +200,21 @@ fun shotsToFire(requested: Int, tracker: HiveTracker): Int =
     minOf(requested, maxOf(0, tracker.shotThreshold - tracker.shotsInCell)).coerceAtLeast(0)
 
 /**
+ * A feed is over once [counted] reaches [target], the robot ran dry, or the tracked up CELL
+ * flipped since the feed started ([flipsAtStart]): the latched CELL may now be down (G417), which
+ * vision can report mid-volley, for example during a re-target after a denied TIP.
+ */
+fun feedDone(counted: Int, target: Int, ranDry: Boolean, flipsAtStart: Int, tracker: HiveTracker): Boolean =
+    counted >= target || ranDry || tracker.flips != flipsAtStart
+
+/**
  * Aim at the CELL that is up when the phase starts and feed until [shotsToFire] shots are counted,
  * or until the gate has been open [AutoTiming.dryFeedSec] with no shot ([DryFeedWatch]): there is
  * no ball sensor, so a short load (a GARDEN or spill pickup that got fewer than planned) would
  * otherwise burn the whole feed deadline. Each counted shot is reported to the
  * [HiveTracker]. Feeds only while the aim solution is valid (pose trusted, right side of the
  * opening, in range, turret reachable), the turret is on target and the robot is still; the
- * [Feeder] adds the flywheel speed interlock. Ends on the shot count; the step deadline covers
+ * [Feeder] adds the flywheel speed interlock. Ends on the shot count or a flip of the tracked CELL ([feedDone]); the step deadline covers
  * the rest. Aborts if the shooter or feeder cannot work at all.
  */
 class ShootPhase(
@@ -225,6 +233,7 @@ class ShootPhase(
     private var counted = 0
     private var target = 0
     private var lastShotCount = 0
+    private var flipsAtStart = 0
     private var cell: CellOpening = tracker.upCell
 
     init {
@@ -236,6 +245,7 @@ class ShootPhase(
         lastShotCount = m.shooter.shotCount
         // Latched: the tracker may flip mid-feed once a TIP is counted; never swing to the other CELL.
         cell = tracker.upCell
+        flipsAtStart = tracker.flips
         target = shotsToFire(shots, tracker)
         dryFeed.reset(clock.seconds())
         abortReason = when {
@@ -277,7 +287,8 @@ class ShootPhase(
     /** True once the gate stayed open with no shot for [AutoTiming.dryFeedSec]: the robot is empty. */
     val ranDry: Boolean get() = dryFeed.dry
 
-    override fun isFinished(): Boolean = abortReason != null || counted >= target || dryFeed.dry
+    override fun isFinished(): Boolean =
+        abortReason != null || feedDone(counted, target, dryFeed.dry, flipsAtStart, tracker)
 
     override fun end(interrupted: Boolean) {
         m.feeder.close()
