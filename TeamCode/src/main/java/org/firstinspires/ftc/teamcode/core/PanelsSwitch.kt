@@ -19,6 +19,10 @@ class TeamPanelsConfig : PanelsConfig() {
 
 /** Configurables plugin config: the plugin is skipped at app start unless [PanelsGate] is on. */
 class TeamConfigurablesConfig : ConfigurablesPluginConfig() {
+    init {
+        PanelsGate.configurablesLoadedAtBoot = PanelsGate.isEnabled()
+    }
+
     override var isEnabled: Boolean
         get() = PanelsGate.isEnabled()
         set(_) {}
@@ -36,15 +40,21 @@ object PanelsSwitch {
 
     /**
      * R704D, called at every OpMode init right after Robot.init: a Match OpMode ([opMode]'s
-     * `@TeleOp`/`@Autonomous` group) stops the Panels servers when the flag is off; with the flag
-     * on it adds an init warning instead. Other groups are left alone.
+     * `@TeleOp`/`@Autonomous` group) stops the Panels servers when the flag is off, and warns if
+     * Configurables loaded at boot (only a restart unloads it); with the flag on it warns instead.
+     * Other groups are left alone.
      */
     fun enforceForMatch(opMode: Any) {
         val c = opMode.javaClass
         val group = c.getAnnotation(TeleOp::class.java)?.group ?: c.getAnnotation(Autonomous::class.java)?.group
         if (group != OpModeGroup.MATCH) return
         val on = PanelsGate.isEnabled()
-        if (PanelsGate.mustStayOff(group, on)) apply(false) else Robot.warn("Panels is ON (R704D): run Util > Panels On/Off before a match")
+        if (!PanelsGate.mustStayOff(group, on)) {
+            Robot.warn("Panels is ON (R704D): run Util > Panels On/Off before a match")
+            return
+        }
+        apply(false)
+        if (PanelsGate.configurablesLoadedAtBoot) Robot.warn("Panels off but Configurables still loaded: Restart Robot before a match (R704D)")
     }
 
     /** Clients connected to the Panels socket right now, or 0. */

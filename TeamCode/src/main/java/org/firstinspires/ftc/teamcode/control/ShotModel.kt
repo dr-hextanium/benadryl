@@ -558,16 +558,16 @@ class ShotModel {
         const val DT = 0.002
         const val MAX_STEPS = 1500
         const val SPEED_MAX = 800.0
-        const val SAMPLES = 40
-        const val BISECT_ITERS = 18
-        const val REFINE_ITERS = 10
+        const val SAMPLES = 32
+        const val BISECT_ITERS = 12
+        const val REFINE_ITERS = 8
 
         const val MIN_DIST_IN = 12.0
-        const val MAX_DIST_IN = 180.0
+        const val MAX_DIST_IN = 170.0
         const val COL_STEP_IN = 2.0
         const val COLS = ((MAX_DIST_IN - MIN_DIST_IN) / COL_STEP_IN).toInt() + 1
         const val ROW_STEP_DEG = 5.0
-        const val MAX_APPROACH_DEG = 75.0
+        const val MAX_APPROACH_DEG = 70.0
         const val ROWS = (MAX_APPROACH_DEG / ROW_STEP_DEG).toInt() + 1
         const val RANGE_STEP_IN = 0.5
 

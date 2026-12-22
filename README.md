@@ -160,14 +160,14 @@ Full detail in **docs/LIMELIGHT.md**. The short version:
 Panels is the live-edit web dashboard for `@Configurable` values. It is **off by default** (R704D).
 
 1. Run **Panels On/Off** (Util) and press cross (ON). The servers start at once. Press circle for OFF. The choice is saved in `/sdcard/FIRST/benadryl/panels.txt` and survives restarts.
-2. Restart Robot once after turning it on, so the Configurables plugin (live tunable editing) loads too.
+2. Restart Robot after every change. The Configurables plugin (live tunable editing) only loads or unloads at app start: after ON it appears, after OFF it is gone only once you restart. **Always Restart Robot after turning Panels OFF before a match.**
 3. Connect the laptop to the robot Wi-Fi and open **http://192.168.43.1:8001**. Port 8001 is the Panels web server and 8002 its websocket (fullpanels 1.0.21, `Panels.restartServers`).
 4. Pedro **AutoTune** is a different tool, on a different port: **http://192.168.43.1:10158** (section 5, step 2).
 
 How the switch works: Panels starts itself when the app starts (an SDK `@OnCreateEventLoop` hook), not per OpMode. It starts its servers only if its own SharedPreferences flag `autoEnable` is true. Our `TeamPanelsConfig` (a `PanelsConfig` subclass the library finds by class scan) reports disabled while our flag is off, which forces `autoEnable` off at every start. `TeamConfigurablesConfig` keeps the Configurables plugin from loading. **Panels On/Off** calls `Panels.enable()` or `Panels.disable()`.
 
 > [!WARNING]
-> **Panels is for tuning only.** Rule **R704D** prohibits Wi-Fi dashboards in matches. With the flag off, every Match OpMode (Teleop Red/Blue, Builder Auto, Safe Leave+Park) also stops the Panels servers at init (`PanelsSwitch.enforceForMatch`). With the flag on, Match OpModes show `!! Panels is ON`. Turn it OFF before you queue.
+> **Panels is for tuning only.** Rule **R704D** prohibits Wi-Fi dashboards in matches. With the flag off, every Match OpMode (Teleop Red/Blue, Builder Auto, Safe Leave+Park) also stops the Panels servers at init (`PanelsSwitch.enforceForMatch`). With the flag on, Match OpModes show `!! Panels is ON`; with the flag off but Configurables still loaded from boot they show `!! Panels off but Configurables still loaded`. Turn it OFF and Restart Robot before you queue.
 
 > [!NOTE]
 > Panels edits are **live only**. They are lost when the OpMode restarts. To keep a value, a tuner saves it, or you edit tuning.json (section 6).
@@ -398,7 +398,7 @@ The cue plays as a rumble on the controller plus a **gamepad lightbar** color. H
 | FALLBACK_ENGAGED | Triple | Amber | A subsystem fell back (turret feedback lost, Limelight dropped, automation toggled, bad pose) |
 | LOW_BATTERY | Double | Orange | Battery sagged (once per match). Flywheel idle off |
 | LOCALIZATION_RESET | Double | Light blue | L3 relocalize done |
-| HIVE_TIPPED | Tap then long | White | Vision saw our HIVE TIP and the aim switched CELLS (once per TIP) |
+| HIVE_TIPPED | Tap then long | Violet | Vision saw our HIVE TIP and the aim switched CELLS (once per TIP) |
 | HEADING_RESET | Single | Blue | R3 heading reset done |
 | TIME_60 | Double | Yellow | 60 s left |
 | TIME_20 | Triple | Red-pink | 20 s left |
@@ -501,7 +501,7 @@ In INIT on gamepad1: **dpad left and right** pick the alliance, **dpad up and do
 - [ ] Flywheel spins up and gate feeds on gamepad1 R2.
 - [ ] Both gamepads connected, rumble works, PS4 pad numbered 1 and 2.
 - [ ] Limelight lit and **Limelight Check** reads tags (or accept vision off).
-- [ ] **Panels OFF** (Util > Panels On/Off shows OFF; no `!! Panels is ON` line at init) and the laptop off the robot Wi-Fi (R704D).
+- [ ] **Panels OFF** (Util > Panels On/Off shows OFF, then Restart Robot; no `!! Panels` line at init) and the laptop off the robot Wi-Fi (R704D).
 - [ ] Robot fits the 18 in cube with the Depollinator stowed.
 
 ### 9.2 Pit troubleshooting

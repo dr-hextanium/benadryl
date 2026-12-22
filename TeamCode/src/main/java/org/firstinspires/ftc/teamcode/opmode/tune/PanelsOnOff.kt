@@ -10,8 +10,9 @@ import org.firstinspires.ftc.teamcode.opmode.tune.common.PadEdges
 /**
  * Turns FTControl Panels on or off and remembers it ([PanelsGate], default OFF for R704D).
  * cross: ON, circle: OFF. The web server (port 8001) and socket (8002) start or stop at once;
- * Configurables (live tunable editing) follows at the next robot restart. Match OpModes stop the
- * servers whenever the flag is off. Touches no hardware.
+ * Configurables (live tunable editing) loads or unloads only at the next Restart Robot, so after
+ * turning Panels OFF, restart before a match. Match OpModes stop the servers whenever the flag is
+ * off. Touches no hardware.
  */
 @TeleOp(name = "Panels On/Off", group = "Util")
 class PanelsOnOff : OpMode() {
@@ -46,6 +47,7 @@ class PanelsOnOff : OpMode() {
             !saved -> "NOT SAVED: could not write ${RobotFiles.PANELS}"
             !applied -> "saved, but Panels did not respond: restart the robot"
             on -> "ON. Configurables appears after Restart Robot"
+            PanelsGate.configurablesLoadedAtBoot -> "OFF. Servers stopped. Restart Robot before a match: Configurables stays loaded until then"
             else -> "OFF. Servers stopped"
         }
     }

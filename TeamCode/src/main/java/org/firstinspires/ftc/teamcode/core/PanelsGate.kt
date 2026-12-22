@@ -31,6 +31,14 @@ object PanelsGate {
     fun setEnabled(on: Boolean, file: File = File(RobotFiles.PANELS)): Boolean =
         RobotFiles.writeAtomically(file, (if (on) ON else OFF) + "\n")
 
+    /**
+     * Whether the Configurables plugin was allowed to load at this app start (set when Panels
+     * builds [TeamConfigurablesConfig]). It stays loaded until the next restart, flag or not.
+     */
+    @Volatile
+    @JvmStatic
+    var configurablesLoadedAtBoot = false
+
     /** True when an OpMode of [group] must keep Panels stopped: Match OpModes with the flag off. */
     fun mustStayOff(group: String?, enabled: Boolean): Boolean = group == OpModeGroup.MATCH && !enabled
 
