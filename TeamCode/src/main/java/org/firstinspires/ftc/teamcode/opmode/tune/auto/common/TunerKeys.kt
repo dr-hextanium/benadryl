@@ -20,11 +20,12 @@ object TunerKeys {
     const val SHOOTER_SPINUP_CURRENT_LIMIT_AMPS = "shooter.spinUpCurrentLimitAmps"
     const val SHOOTER_LEFT_REVERSED = "shooter.leftReversed"
     const val SHOOTER_RIGHT_REVERSED = "shooter.rightReversed"
-    /** Jam cutoff: fraction, amps (one motor's stall current), amps, ms, ms, count. */
+    /** Jam cutoff: fraction, amps (one motor's stall current), amps, ms, ms, ms, count. */
     const val SHOOTER_JAM_STALL_FRACTION = "shooter.jamStallFraction"
     const val SHOOTER_STALL_CURRENT_AMPS = "shooter.stallCurrentAmps"
     const val SHOOTER_JAM_MIN_AMPS = "shooter.jamMinAmps"
     const val SHOOTER_JAM_MS = "shooter.jamMs"
+    const val SHOOTER_JAM_BLANKING_MS = "shooter.jamBlankingMs"
     const val SHOOTER_JAM_COOLDOWN_MS = "shooter.jamCooldownMs"
     const val SHOOTER_JAM_MAX_RETRIES = "shooter.jamMaxRetries"
     /** Overcurrent hard cap: amps, ms. */
@@ -163,7 +164,7 @@ object TunerKeys {
     val ALL: List<String> = listOf(
         SHOOTER_KS, SHOOTER_KV, SHOOTER_KA, SHOOTER_KP, SHOOTER_SPINUP_CURRENT_LIMIT_AMPS,
         SHOOTER_LEFT_REVERSED, SHOOTER_RIGHT_REVERSED,
-        SHOOTER_JAM_STALL_FRACTION, SHOOTER_STALL_CURRENT_AMPS, SHOOTER_JAM_MIN_AMPS, SHOOTER_JAM_MS, SHOOTER_JAM_COOLDOWN_MS,
+        SHOOTER_JAM_STALL_FRACTION, SHOOTER_STALL_CURRENT_AMPS, SHOOTER_JAM_MIN_AMPS, SHOOTER_JAM_MS, SHOOTER_JAM_BLANKING_MS, SHOOTER_JAM_COOLDOWN_MS,
         SHOOTER_JAM_MAX_RETRIES, SHOOTER_OVERCURRENT_AMPS, SHOOTER_OVERCURRENT_MS,
         INTAKE_JAM_THRESHOLD_AMPS, INTAKE_JAM_STALL_MS, INTAKE_JAM_BLANKING_MS, INTAKE_REVERSED,
         TURRET_MIRRORED, TURRET_RIGHT_TRIM, TURRET_CENTER_POSITION, TURRET_SOFT_MIN_DEG, TURRET_SOFT_MAX_DEG,

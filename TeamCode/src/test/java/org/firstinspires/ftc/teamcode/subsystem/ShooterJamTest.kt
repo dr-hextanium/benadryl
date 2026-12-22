@@ -61,6 +61,7 @@ class ShooterJamTest {
         assertEquals(0.6, ShooterConfig.jamStallFraction, 0.0)
         assertEquals(9.2, ShooterConfig.stallCurrentAmps, 0.0)
         assertEquals(500.0, ShooterConfig.jamMs, 0.0)
+        assertTrue(ShooterConfig.jamBlankingMs > 0.0)
         assertTrue(ShooterConfig.jamCooldownMs > 0.0)
         assertTrue(ShooterConfig.jamMaxRetries > 0)
         assertTrue("hard cap stays on", ShooterConfig.overcurrentAmps > 0.0)
@@ -78,19 +79,19 @@ class ShooterJamTest {
     @Test fun jamAtNearPresetTripsAfterOpenLoopFallback() {
         // Closed loop saturates at 1.0, the dead-sensor detector drops to open loop at 0.68.
         val sim = Sim(presetPower = 0.68, closedLoopPower = 1.0)
-        assertEquals(ShooterFault.JAM, sim.runJammed(1.0))
+        assertEquals(ShooterFault.JAM, sim.runJammed(1.2))
         assertTrue(sim.openLoop)
     }
 
     @Test fun jamAtNearPresetTripsWhenAlreadyOpenLoop() {
         val sim = Sim(presetPower = 0.68, forceManual = true)
-        assertEquals(ShooterFault.JAM, sim.runJammed(1.0))
+        assertEquals(ShooterFault.JAM, sim.runJammed(1.2))
     }
 
     @Test fun jamAtFullPowerTrips() {
         val sim = Sim(presetPower = 1.0, closedLoopPower = 1.0, forceManual = true)
         assertEquals(ShooterFault.NONE, sim.runJammed(0.4))
-        assertEquals(ShooterFault.JAM, sim.runJammed(1.0))
+        assertEquals(ShooterFault.JAM, sim.runJammed(1.2))
     }
 
     @Test fun deadEncoderAtNormalCurrentStaysDegradedAndPowered() {
@@ -113,12 +114,50 @@ class ShooterJamTest {
         assertEquals(ShooterFault.NONE, f)
     }
 
-    @Test fun briefSpinUpSpikeWithDeadEncoderDoesNotTrip() {
-        // Encoder dead (reads 0), so only the duration protects: 9 A for 0.3 s, then free spin.
-        val sim = Sim(presetPower = 0.68)
-        var f = ShooterFault.NONE
-        while (sim.t < 3.0) f = sim.step(0.0, if (sim.t < 0.3) 9.0 else 1.5)
-        assertEquals(ShooterFault.NONE, f)
+    @Test fun spinUpSurgeWithDeadEncoderDoesNotTrip() {
+        // Encoder reads 0 through the whole surge, so only blanking plus jam time protects. The
+        // wheel really spins up: current = stall x (power - speed fraction) + friction.
+        for (preset in doubleArrayOf(0.68, 0.88, 1.0)) {
+            for (manual in booleanArrayOf(false, true)) {
+                val sim = Sim(presetPower = preset, closedLoopPower = 1.0, forceManual = manual)
+                var f = ShooterFault.NONE
+                while (sim.t < 3.0) {
+                    val speedFraction = (sim.t / 1.0).coerceAtMost(0.75)
+                    val amps = STALL_AMPS * (sim.power - speedFraction).coerceAtLeast(0.0) + 1.0
+                    f = sim.step(0.0, amps)
+                    assertFalse("preset $preset manual $manual t ${sim.t}", f == ShooterFault.JAM)
+                }
+                assertEquals(ShooterFault.NONE, f)
+            }
+        }
+    }
+
+    @Test fun oldEightHundredMsSurgeWithDeadEncoderDoesNotTrip() {
+        val g = ShooterGuard()
+        val p = ShooterGuard.JamParams().also { ShooterConfig.jamParams(it) }
+        var t = 0.0
+        while (t < 2.0) {
+            val f = g.update(
+                t, true, 1.0, Double.NaN, if (t < 0.8) 9.0 else 2.0, 4400.0, 0.0, 1.0, 0.3, 150.0, 0.0,
+                jamRpm = 0.0, jam = p,
+            )
+            assertEquals("t $t", ShooterFault.NONE, f)
+            t += 0.05
+        }
+    }
+
+    @Test fun midShotJamIsNotBlanked() {
+        // Already spinning when the jam hits: no power rise, so it trips after jam time alone.
+        val g = ShooterGuard()
+        val p = ShooterGuard.JamParams().also { ShooterConfig.jamParams(it) }
+        fun step(t: Double, rpm: Double, amps: Double) = g.update(
+            t, true, 0.68, rpm, amps, 4400.0, 0.0, 1.0, 0.3, 150.0, 0.0, jamRpm = rpm, jam = p,
+        )
+        var t = 0.0
+        while (t < 3.0) { step(t, 2600.0, 1.5); t += 0.05 }
+        step(3.0, 0.0, 6.3)
+        assertEquals(ShooterFault.NONE, step(3.4, 0.0, 6.3))
+        assertEquals(ShooterFault.JAM, step(3.55, 0.0, 6.3))
     }
 
     @Test fun spinUpSurgeWithWorkingEncoderDoesNotTrip() {
@@ -141,7 +180,7 @@ class ShooterJamTest {
         var end = sim.t
         repeat(ShooterConfig.jamMaxRetries) {
             // Retry: power comes back after the cooldown, the jam is still there, it trips again.
-            end += cooldown + jam + 0.3
+            end += cooldown + ShooterConfig.jamBlankingMs / 1000.0 + jam + 0.3
             var sawRetry = false
             while (sim.t < end) {
                 if (sim.step(0.0, STALL_AMPS * sim.power) == ShooterFault.NONE) sawRetry = true
@@ -161,6 +200,7 @@ class ShooterJamTest {
         val g = ShooterGuard()
         val p = ShooterGuard.JamParams().also { ShooterConfig.jamParams(it) }
         p.maxRetries = 0
+        p.blankingSec = 0.0
         fun step(t: Double, shot: Boolean, amps: Double) = g.update(
             t, shot, if (shot) 0.68 else 0.0, Double.NaN, amps, 4400.0, 0.0, 1.0, 0.3, 150.0, 0.0,
             shotRequested = shot, jamRpm = 0.0, jam = p,
@@ -181,6 +221,7 @@ class ShooterJamTest {
         val p = ShooterGuard.JamParams().also { ShooterConfig.jamParams(it) }
         p.maxRetries = 1
         p.cooldownSec = 1.0
+        p.blankingSec = 0.0
         fun step(t: Double, amps: Double) = g.update(
             t, true, 0.68, Double.NaN, amps, 4400.0, 0.0, 1.0, 0.3, 150.0, 0.0, jamRpm = 0.0, jam = p,
         )
@@ -200,6 +241,7 @@ class ShooterJamTest {
     @Test fun belowThresholdSampleRestartsTheTimer() {
         val g = ShooterGuard()
         val p = ShooterGuard.JamParams().also { ShooterConfig.jamParams(it) }
+        p.blankingSec = 0.0
         fun step(t: Double, amps: Double) = g.update(
             t, true, 0.68, Double.NaN, amps, 4400.0, 0.0, 1.0, 0.3, 150.0, 0.0, jamRpm = 0.0, jam = p,
         )

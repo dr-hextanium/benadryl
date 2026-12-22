@@ -83,7 +83,7 @@ object ShooterConfig {
      * [stallCurrentAmps], held for [jamMs]. Relative to power so the NEAR preset (0.68 x 9.2 A =
      * 6.3 A jammed) trips too. A jammed wheel reads 0 rpm like a dead encoder and lands in open
      * loop; this still runs there, and a dead encoder at free-spin current (1-2 A) stays DEGRADED.
-     * Spin-up surges are shorter than [jamMs]. 0 in any of the three disables it.
+     * Spin-up surges are covered by [jamBlankingMs] plus [jamMs]. 0 in any of the three disables it.
      */
     @JvmField var jamStallFraction = 0.6
     /** One flywheel motor's stall current at full power, amps (spec sheet or measured). */
@@ -91,6 +91,8 @@ object ShooterConfig {
     /** Jam current floor, amps: above free-spin draw, so idle power (~0.33) never trips. */
     @JvmField var jamMinAmps = 2.5
     @JvmField var jamMs = 500.0
+    /** Jam test ignores this long after power comes up or a fault clears (spin-up surge). */
+    @JvmField var jamBlankingMs = 400.0
     /** A JAM clears itself after this long (a retry), at most [jamMaxRetries] times until gamepad2 clear. */
     @JvmField var jamCooldownMs = 2000.0
     @JvmField var jamMaxRetries = 2
@@ -172,6 +174,7 @@ object ShooterConfig {
         Tunables.register("shooter.stallCurrentAmps", ::stallCurrentAmps)
         Tunables.register("shooter.jamMinAmps", ::jamMinAmps)
         Tunables.register("shooter.jamMs", ::jamMs)
+        Tunables.register("shooter.jamBlankingMs", ::jamBlankingMs)
         Tunables.register("shooter.jamCooldownMs", ::jamCooldownMs)
         Tunables.register("shooter.jamMaxRetries", ::jamMaxRetries)
         Tunables.register("shooter.overcurrentAmps", ::overcurrentAmps)
@@ -202,6 +205,7 @@ object ShooterConfig {
         into.stallCurrentAmps = stallCurrentAmps
         into.minAmps = jamMinAmps
         into.sec = jamMs / 1000.0
+        into.blankingSec = jamBlankingMs / 1000.0
         into.rpm = stallRpm
         into.minPower = stallMinPower
         into.cooldownSec = jamCooldownMs / 1000.0

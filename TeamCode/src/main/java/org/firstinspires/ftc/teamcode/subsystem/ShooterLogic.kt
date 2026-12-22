@@ -184,8 +184,8 @@ enum class ShooterFault { NONE, OVERSPEED, OVERCURRENT, JAM, STALL, REVERSED }
  * - Jam ([JamParams]): power-relative stall test. Commanded at least [JamParams.minPower], the
  *   encoder ([jamRpm], raw, NaN = unknown counts as slow) below [JamParams.rpm], and a per-motor
  *   current sample at least `stallFraction x commandedPower x stallCurrentAmps` (and at least
- *   [JamParams.minAmps]), held for
- *   [JamParams.sec]. A NaN sample (throttled read skipped) holds the timer; a low sample resets
+ *   [JamParams.minAmps]), held for [JamParams.sec] once [JamParams.blankingSec] of spin-up has
+ *   passed. A NaN sample (throttled read skipped) holds the timer; a low sample resets
  *   it. Works in open loop, where a jam and a dead encoder both read 0 rpm: a dead encoder draws
  *   free-spin current (1-2 A), far under the stall line. Auto-clears after
  *   [JamParams.cooldownSec] up to [JamParams.maxRetries] times; only [clear] (gamepad2) or a new
@@ -206,6 +206,12 @@ class ShooterGuard {
         /** Floor on the current line, so low (idle) power never trips on free-spin current. */
         var minAmps = 0.0
         var sec = 0.0
+        /**
+         * Spin-up blanking: the test ignores samples this long after power rises through
+         * [minPower] or a fault latch drops (retry, release, clear). A dead encoder reads 0 rpm
+         * through the whole spin-up surge, so only time tells the surge from a jam.
+         */
+        var blankingSec = 0.0
         var rpm = 0.0
         var minPower = 0.0
         var cooldownSec = 0.0
@@ -220,6 +226,9 @@ class ShooterGuard {
         private set
     private var overCurrentSinceSec = Double.NaN
     private var jamSinceSec = Double.NaN
+    private var jamBlankSinceSec = Double.NaN
+    private var restartJamBlanking = true
+    private var lastCommandedPower = 0.0
     private var stallSinceSec = Double.NaN
     private var faultSinceSec = Double.NaN
     private var wasShotRequested = false
@@ -248,6 +257,8 @@ class ShooterGuard {
     ): ShooterFault {
         val shotReleased = wasShotRequested && !shotRequested
         wasShotRequested = shotRequested
+        if (jam != null && commandedPower >= jam.minPower && !(lastCommandedPower >= jam.minPower)) restartJamBlanking = true
+        lastCommandedPower = commandedPower
         if (!spinRequested || shotReleased) {
             dropLatch()
             if (!spinRequested) return fault
@@ -288,7 +299,12 @@ class ShooterGuard {
         }
 
         if (jam != null && jam.stallFraction > 0.0 && jam.stallCurrentAmps > 0.0 && jam.sec > 0.0) {
-            val armed = commandedPower.isFinite() && commandedPower > 0.0 && commandedPower >= jam.minPower &&
+            if (restartJamBlanking) {
+                jamBlankSinceSec = nowSec
+                restartJamBlanking = false
+            }
+            val blanked = jam.blankingSec > 0.0 && nowSec - jamBlankSinceSec < jam.blankingSec
+            val armed = !blanked && commandedPower.isFinite() && commandedPower > 0.0 && commandedPower >= jam.minPower &&
                 (!jamRpm.isFinite() || abs(jamRpm) < jam.rpm)
             if (!armed) {
                 jamSinceSec = Double.NaN
@@ -338,6 +354,7 @@ class ShooterGuard {
         fault = ShooterFault.NONE
         overCurrentSinceSec = Double.NaN
         jamSinceSec = Double.NaN
+        restartJamBlanking = true
         stallSinceSec = Double.NaN
         faultSinceSec = Double.NaN
     }

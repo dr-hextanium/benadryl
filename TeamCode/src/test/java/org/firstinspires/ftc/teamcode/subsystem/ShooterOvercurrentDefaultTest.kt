@@ -72,10 +72,11 @@ class ShooterOvercurrentDefaultTest {
 
     @Test fun shortSpinUpSurgeDoesNotTrip() {
         val g = ShooterGuard()
+        val jam = ShooterGuard.JamParams().also { ShooterConfig.jamParams(it) }
         fun step(t: Double, amps: Double) = g.update(
             t, true, 1.0, 1500.0, amps, ShooterConfig.overspeedRpm, ShooterConfig.overcurrentAmps,
             ShooterConfig.overcurrentMs / 1000.0, ShooterConfig.stallMinPower, ShooterConfig.stallRpm,
-            ShooterConfig.stallMs / 1000.0,
+            ShooterConfig.stallMs / 1000.0, jamRpm = 1500.0, jam = jam,
         )
         assertEquals(ShooterFault.NONE, step(0.0, 9.0))
         assertEquals(ShooterFault.NONE, step(0.8, 9.0))
